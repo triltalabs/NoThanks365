@@ -1,0 +1,10 @@
+# Local packages, recovery state and shell diagnostics
+*.zip
+*.log
+*.tmp
+*.lock
+Backups/
+active-*.json
+closed-*.json
+onedrive-*.json
+PowerShell_transcript*.txt
