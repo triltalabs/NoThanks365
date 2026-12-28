@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-    Preview, apply or undo Windows 11 preferences and remove an unused per-user OneDrive client.
+    Preview, apply or undo Windows 11 preferences and remove selected unused apps.
 .EXAMPLE
     .\WindowsSetup.ps1 -Mode Preview -Groups Default,Work
 .EXAMPLE
@@ -14,6 +14,7 @@ param(
     [ValidateSet('Preview', 'List', 'Apply', 'Undo')]
     [string] $Mode = 'Preview',
     [string[]] $Groups,
+    [switch] $AllowRecallSnapshotDeletion,
     [ValidateSet('en', 'ru')]
     [string] $Language = $(if ($PSUICulture -match '^ru(-|$)') { 'ru' } else { 'en' })
 )
@@ -29,9 +30,11 @@ function Get-SetupCatalog {
     $advanced = "$current\Explorer\Advanced"
     $content = "$current\ContentDeliveryManager"
     $classes = 'Software\Classes\CLSID'
+    $policies = 'Software\Policies\Microsoft\Windows'
     function New-Preference($group, $id, $path, $name, [int]$value, $label) {
         [pscustomobject]@{
             Group = $group; Id = $id; Path = $path; Name = $name; Value = $value; Label = $label
+            Machine = $group -eq 'Device'
         }
     }
 
@@ -52,6 +55,22 @@ function Get-SetupCatalog {
     New-Preference Offers Suggested "$current\Notifications\Settings\Windows.SystemToast.Suggested" Enabled 0 (Get-Text 'Отключить уведомления с предложениями сервисов' 'Turn off notifications that promote services')
     New-Preference Offers SilentApps $content SilentInstalledAppsEnabled 0 (Get-Text 'Отключить автоматическую установку предлагаемых приложений' 'Disable automatic installation of suggested apps')
     New-Preference Offers Highlights "$current\SearchSettings" IsDynamicSearchBoxEnabled 0 (Get-Text 'Убрать тематические подборки в поиске Windows' 'Hide search highlights in Windows Search')
+    New-Preference Offers LockTips $content SubscribedContent-338387Enabled 0 (Get-Text 'Отключить советы на экране блокировки' 'Turn off lock screen tips')
+    New-Preference Offers LockOverlay $content RotatingLockScreenOverlayEnabled 0 (Get-Text 'Убрать подсказки поверх обоев экрана блокировки' 'Hide suggestions over lock screen backgrounds')
+    New-Preference Privacy AdsId "$current\AdvertisingInfo" Enabled 0 (Get-Text 'Отключить рекламный идентификатор приложений' 'Turn off the advertising ID for apps')
+    New-Preference Privacy PersonalAds "$current\Privacy" TailoredExperiencesWithDiagnosticDataEnabled 0 (Get-Text 'Не использовать диагностику для персональных предложений' 'Stop using diagnostic data for tailored offers')
+    New-Preference Privacy InkSamples 'Software\Microsoft\Input\TIPC' Enabled 0 (Get-Text 'Ограничить отправку образцов рукописного и текстового ввода' 'Limit inking and typing samples sent to Microsoft')
+    New-Preference Privacy Diagnostics "$policies\DataCollection" AllowTelemetry 1 (Get-Text 'Оставить только обязательную диагностику Windows на поддерживаемых редакциях' 'Limit Windows diagnostics to required data on supported editions')
+    New-Preference Widgets WidgetButton $advanced TaskbarDa 0 (Get-Text 'Скрыть кнопку виджетов, если Windows разрешает' 'Hide the Widgets button where writable')
+    New-Preference Bing SearchSuggestions "$policies\Explorer" DisableSearchBoxSuggestions 1 (Get-Text 'Ограничить веб-поиск в «Пуске». Также отключает историю запросов Проводника' 'Limit Start web search. Also disables File Explorer search query history')
+    New-Preference Recall NoSnapshots "$policies\WindowsAI" DisableAIDataAnalysis 1 (Get-Text 'Запретить снимки Recall. Windows удалит прежние снимки без возможности отката' 'Block Recall snapshots. Windows permanently deletes existing snapshots')
+
+    # Machine policies are a separate operation with a separate rollback journal.
+    New-Preference Device WidgetBoard 'Software\Policies\Microsoft\Dsh' AllowNewsAndInterests 0 (Get-Text 'Отключить панель виджетов и ленту для всех пользователей' 'Disable the Widgets board and feed for all users')
+    New-Preference Device ActivityPublish "$policies\System" PublishUserActivities 0 (Get-Text 'Запретить публикацию действий пользователя' 'Block publishing of user activities')
+    New-Preference Device ActivityUpload "$policies\System" UploadUserActivities 0 (Get-Text 'Запретить загрузку истории действий в облако' 'Block upload of user activities')
+    New-Preference Device DeviceDiagnostics "$policies\DataCollection" AllowTelemetry 1 (Get-Text 'Ограничить диагностику устройства обязательными данными' 'Limit device diagnostic data to required only')
+    New-Preference Device WebPolicy "$policies\Windows Search" ConnectedSearchUseWeb 0 (Get-Text 'Запретить веб-результаты на Enterprise и Education' 'Disable web results on Enterprise and Education')
 
     New-Preference Login RestartApps 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' RestartApps 0 (Get-Text 'Не открывать заново поддерживаемые приложения после входа' 'Keep Windows from reopening supported apps at sign-in')
     New-Preference Work Extensions $advanced HideFileExt 0 (Get-Text 'Показывать расширения файлов' 'Show file name extensions')
@@ -67,6 +86,7 @@ function Get-SetupContext {
     $os = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
     try {
         $build = [int]$os.GetValue('CurrentBuildNumber')
+        $revision = [int]$os.GetValue('UBR', 0)
         $edition = [string]$os.GetValue('EditionID')
         if ($build -lt 22000 -or $os.GetValue('InstallationType') -ne 'Client') {
             throw (Get-Text 'Этот профиль предназначен для клиентской Windows 11.' 'This profile requires a client edition of Windows 11.')
@@ -78,16 +98,39 @@ function Get-SetupContext {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if (-not $local -or -not $machine -or -not $sid) { throw (Get-Text 'Не удалось определить компьютер или профиль пользователя.' 'Could not identify the computer or user profile.') }
     [pscustomobject]@{
-        Edition = $edition; Build = $build; Owner = "$machine/$sid"
+        Edition = $edition; Build = $build; Revision = $revision; Owner = "$machine/$sid"
         Folder = [IO.Path]::Combine($local, 'WindowsSetup', 'Backups')
     }
 }
 
 function Get-UserRegistry { return [Microsoft.Win32.Registry]::CurrentUser }
 
+function Get-SetupRegistry($item) {
+    if ($item.Machine) { return [Microsoft.Win32.Registry]::LocalMachine }
+    return Get-UserRegistry
+}
+
+function Test-SetupAdmin {
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-DeviceSetupFolder {
+    # Use one administrator-writable directory and lock for all machine-policy runs.
+    $base = [Environment]::GetFolderPath('ProgramFiles')
+    if (-not $base) { throw 'ProgramFiles' }
+    foreach ($part in 'NoThanks365','Device') {
+        $base = [IO.Path]::Combine($base, $part)
+        if ([IO.Directory]::Exists($base) -and ([IO.File]::GetAttributes($base) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw (Get-Text 'Нельзя использовать ссылку для журнала Device.' 'Device journal paths cannot contain links.')
+        }
+    }
+    return $base
+}
+
 # Read only the named value. Never coerce an unfamiliar registry type to DWORD.
 function Read-Preference($item) {
-    $key = (Get-UserRegistry).OpenSubKey($item.Path)
+    $key = (Get-SetupRegistry $item).OpenSubKey($item.Path)
     if ($null -eq $key) { return $null }
     try {
         if ($key.GetValueNames() -notcontains $item.Name) { return $null }
@@ -99,7 +142,7 @@ function Read-Preference($item) {
 }
 
 function Write-Preference($item, $value) {
-    $root = Get-UserRegistry
+    $root = Get-SetupRegistry $item
     if ($null -eq $value) {
         $key = $root.OpenSubKey($item.Path, $true)
         if ($null -eq $key) { return }
@@ -136,7 +179,7 @@ function Test-StartPolicy($context, $item) {
 function Test-PreferenceAccess($item) {
     # Check the nearest existing parent without creating keys or changing ACLs.
     $path = $item.Path
-    $root = Get-UserRegistry
+    $root = Get-SetupRegistry $item
     try {
         while ($path) {
             $key = $root.OpenSubKey($path, $true)
@@ -153,9 +196,23 @@ function Test-PreferenceAccess($item) {
 
 function Get-SetupPlan($items, $context) {
     foreach ($item in $items) {
-        Write-Verbose "HKCU\$($item.Path) -> $($item.Name)"
+        $hive = if ($item.Machine) { 'HKLM' } else { 'HKCU' }
+        Write-Verbose "$hive\$($item.Path) -> $($item.Name)"
         try {
             if ($item.Id -eq 'Section' -and -not (Test-StartPolicy $context $item)) { continue }
+            if ($item.Machine -or $item.Id -in 'Diagnostics','NoSnapshots') {
+                $supported = $context.Edition -match '^(Professional|Enterprise|Education|IoTEnterprise)'
+                if ($item.Id -eq 'WebPolicy') { $supported = $context.Edition -match '^(Enterprise|Education|IoTEnterprise)' }
+                if ($item.Id -eq 'NoSnapshots' -and ($context.Build -lt 26100 -or ($context.Build -eq 26100 -and $context.Revision -lt 3915))) { $supported = $false }
+                if (-not $supported) {
+                    Write-Warning (Get-Text "$($item.Id) — политика не поддерживается в этой версии Windows." "$($item.Id) policy is unsupported on this edition or build.")
+                    continue
+                }
+            }
+            if ($item.Id -in 'Diagnostics','NoSnapshots','SearchSuggestions' -and $null -ne (Get-MachinePolicy $item)) {
+                Write-Warning (Get-Text "$($item.Id) — сохранена политика компьютера." "$($item.Id) is already managed by a machine policy.")
+                continue
+            }
             $before = Read-Preference $item
         } catch {
             if (-not (Test-AccessError $_.Exception)) { throw }
@@ -166,8 +223,8 @@ function Get-SetupPlan($items, $context) {
             Write-Warning (Get-Text "$($item.Id) имеет тип, отличный от DWORD. Пропускаю." "Skipping $($item.Id) because its type differs from DWORD.")
         } elseif ($null -ne $before -and $before -eq $item.Value) {
             Write-Host "[=] $($item.Label)"
-        } elseif ($item.Id -eq 'Section' -and $null -ne $before) {
-            Write-Warning (Get-Text 'Существующая политика пользователя для «Рекомендуем» сохранена.' 'Keeping the existing user policy for the Recommended section.')
+        } elseif ($item.Path -like 'Software\Policies\*' -and $null -ne $before) {
+            Write-Warning (Get-Text "$($item.Id) — существующая политика сохранена." "$($item.Id) — preserving existing policy.")
         } else {
             $from = if ($null -eq $before) { (Get-Text 'нет' 'absent') } else { $before }
             Write-Host "[$from -> $($item.Value)] $($item.Label)"
@@ -216,6 +273,7 @@ function Read-SetupJournals($context, $catalog) {
             if ($id -isnot [string] -or -not $catalog.ContainsKey($id) -or $seen.ContainsKey($id) -or
                 ($change.After -isnot [int] -and $change.After -isnot [long]) -or
                 $change.After -ne $catalog[$id].Value -or
+                ($catalog[$id].Machine -and $null -ne $before) -or
                 ($null -ne $before -and $before -isnot [int] -and $before -isnot [long]) -or
                 ($null -ne $before -and ($before -gt [int]::MaxValue -or $before -lt [int]::MinValue))) {
                 throw (Get-Text "Некорректная запись в резервной копии $path" "Invalid entry in backup $path")
@@ -285,7 +343,8 @@ function Set-SetupChanges($changes, $catalog, $context) {
         Close-SetupJournal $path
         throw $failure
     }
-    Write-Host (Get-Text "Проверено записанных значений — $($changes.Count). Для отмены используйте -Mode Undo." "Verified $($changes.Count) registry writes. Use -Mode Undo to revert them.")
+    $undo = if ($catalog[$changes[0].Id].Machine) { '-Mode Undo -Groups Device' } else { '-Mode Undo' }
+    Write-Host (Get-Text "Проверено записанных значений — $($changes.Count). Для отмены используйте $undo." "Verified $($changes.Count) registry writes. Use $undo to revert them.")
 }
 
 # Require both registration and a binary. A leftover key is not a working install.
@@ -475,43 +534,277 @@ function Restore-SetupOneDrive($context, [switch]$Preview) {
     if (-not $Preview) { [IO.File]::Move($path, [IO.Path]::Combine($context.Folder, "closed-onedrive-$([guid]::NewGuid().ToString('N')).json")) }
 }
 
+# These package families and product IDs are paired in the Microsoft Store catalog.
+# Never feed wildcards, a path or a command from a journal to AppX or WinGet.
+function Get-SetupApps {
+    function New-StoreApp($group, $label, $family, $product) {
+        [pscustomobject]@{
+            Group = $group; Label = $label; Family = $family; Product = $product
+            Name = $family.Substring(0, $family.LastIndexOf('_'))
+        }
+    }
+    New-StoreApp Copilot 'Microsoft Copilot' Microsoft.Copilot_8wekyb3d8bbwe 9NHT9RB2F4HD
+    New-StoreApp News 'MSN News' Microsoft.BingNews_8wekyb3d8bbwe 9WZDNCRFHVFW
+    New-StoreApp News 'MSN Weather' Microsoft.BingWeather_8wekyb3d8bbwe 9WZDNCRFJ3Q2
+    New-StoreApp Clipchamp 'Clipchamp' Clipchamp.Clipchamp_yxz26nhyzhsrt 9P1J8S7CCWWT
+    New-StoreApp Xbox 'Xbox' Microsoft.GamingApp_8wekyb3d8bbwe 9MV0B5HZVK9Z
+    New-StoreApp Xbox 'Xbox Game Bar' Microsoft.XboxGamingOverlay_8wekyb3d8bbwe 9NZKPSTSNW4P
+    New-StoreApp Games 'Microsoft Solitaire Collection' Microsoft.MicrosoftSolitaireCollection_8wekyb3d8bbwe 9WZDNCRFHWD2
+    New-StoreApp Games 'Candy Crush Saga' king.com.CandyCrushSaga_kgqvnymyfvs32 9NBLGGH18846
+    New-StoreApp Games 'Candy Crush Soda Saga' king.com.CandyCrushSodaSaga_kgqvnymyfvs32 9NBLGGH1ZRPV
+    New-StoreApp Games 'March of Empires' A278AB0D.59409702A30C3_h6adky7gbf63m 9NB79X98BTC7
+    New-StoreApp Games 'March of Empires: War of Lords' A278AB0D.MarchofEmpires_h6adky7gbf63m 9NBLGGH33ZDV
+    New-StoreApp Games 'Disney Magic Kingdoms' A278AB0D.DisneyMagicKingdoms_h6adky7gbf63m 9NBLGGH6BNG3
+    New-StoreApp Games 'Bubble Witch 3 Saga' king.com.BubbleWitch3Saga_kgqvnymyfvs32 9PHNB71MKR4J
+    New-StoreApp Games 'FarmVille 2 Country Escape' D52A8D61.FarmVille2CountryEscape_jwbwg6xx0377a 9WZDNCRDQWJK
+    New-StoreApp Games 'Asphalt 8' GAMELOFTSA.Asphalt8Airborne_0pp20fcewvvtj 9WZDNCRFJ26J
+    New-StoreApp Games 'Asphalt 9 / Legends' A278AB0D.Asphalt9_h6adky7gbf63m 9NZQPT0MWTD0
+    New-StoreApp GamingServices 'Gaming Services' Microsoft.GamingServices_8wekyb3d8bbwe 9MWPM2CQNLHN
+}
+
+function Initialize-SetupAppx {
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        Import-Module Appx -UseWindowsPowerShell -Scope Script -WarningAction SilentlyContinue -ErrorAction Stop
+    } else {
+        Import-Module Appx -Scope Script -ErrorAction Stop
+    }
+}
+
+function Get-SetupWinGet {
+    $installer = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop)
+    $aliasPath = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Microsoft\WindowsApps\winget.exe')
+    if ($installer.Count -eq 1 -and $installer[0].PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -and
+        $installer[0].Status -eq 'Ok' -and (Test-Path -LiteralPath $aliasPath -PathType Leaf -ErrorAction Stop)) {
+        return $aliasPath
+    }
+}
+
+function Get-UserApp($app) {
+    Get-AppxPackage -Name $app.Name -PackageTypeFilter Main -ErrorAction Stop
+}
+
+function Get-VerifiedApp($app) {
+    $found = @(Get-UserApp $app)
+    if (-not $found.Count) { return }
+    $pkg = $found[0]
+    if ($found.Count -ne 1 -or $pkg.Name -ne $app.Name -or $pkg.PackageFamilyName -ne $app.Family -or
+        $pkg.Status -ne 'Ok' -or $pkg.IsFramework -or $pkg.IsResourcePackage -or $pkg.IsDevelopmentMode -or
+        $pkg.NonRemovable -or $pkg.SignatureKind -ne 'Store' -or -not $pkg.PackageFullName) {
+        throw (Get-Text 'Неоднозначный, защищённый или неподдерживаемый пакет.' 'Ambiguous, protected or unsupported package.')
+    }
+    return $pkg.PackageFullName
+}
+
+function Test-UserAppData($app) {
+    $root = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Packages',$app.Family)
+    foreach ($subdir in '', 'LocalState', 'RoamingState', 'LocalCache', 'SystemAppData', 'Settings') {
+        $path = [IO.Path]::Combine($root, $subdir)
+        if (-not (Test-Path -LiteralPath $path -ErrorAction Stop)) { continue }
+        $dir = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
+        if ($subdir -and (Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop | Select-Object -First 1)) { return $true }
+    }
+    return $false
+}
+
+function Get-AppPlan($apps, $context) {
+    if (-not $apps.Count) { return }
+    try {
+        Initialize-SetupAppx
+        if (-not (Get-SetupWinGet)) { throw (Get-Text 'Нет WinGet для переустановки.' 'WinGet unavailable for reinstallation.') }
+    } catch {
+        Write-Warning (Get-Text "Пропускаю приложения Store. $_" "Skipping Store apps. $_")
+        return
+    }
+    foreach ($app in $apps) {
+        try {
+            $path = [IO.Path]::Combine($context.Folder, "store-$($app.Product).json")
+            if ([IO.File]::Exists($path)) {
+                Write-Host (Get-Text "[=] $($app.Label) — есть журнал отката." "[=] $($app.Label) — active recovery journal.")
+                continue
+            }
+            $fullName = Get-VerifiedApp $app
+            if (-not $fullName) {
+                Write-Host (Get-Text "[=] $($app.Label) — нет в профиле." "[=] $($app.Label) — absent from this profile.")
+            } elseif (Test-UserAppData $app) {
+                Write-Warning (Get-Text "$($app.Label) — обнаружены данные. Пропускаю." "$($app.Label) — local data detected. Skipping.")
+            } else {
+                Write-Host (Get-Text "[-] Удалить $($app.Label) для текущего пользователя." "[-] Uninstall $($app.Label) for the current user.")
+                [pscustomobject]@{ App = $app; FullName = $fullName; Path = $path }
+            }
+        } catch { Write-Warning "$($app.Label) — $_" }
+    }
+}
+
+function Remove-UserApp($fullName) {
+    Remove-AppxPackage -Package $fullName -PreserveRoamableApplicationData -Confirm:$false -ErrorAction Stop
+}
+
+function Remove-SetupApps($plan, $context) {
+    $failed = 0
+    foreach ($step in $plan) {
+        $app = $step.App
+        try {
+            if ((Get-VerifiedApp $app) -ne $step.FullName -or (Test-UserAppData $app) -or -not (Get-SetupWinGet)) {
+                Write-Warning (Get-Text "$($app.Label) — состояние изменилось. Пропускаю." "$($app.Label) changed after preview. Skipping.")
+                continue
+            }
+            Write-SetupRecord $step.Path ([ordered]@{
+                Owner = $context.Owner; Action = 'RemoveStoreApp-v1'; Family = $app.Family
+                PreviousPackage = $step.FullName; CreatedUtc = [datetime]::UtcNow.ToString('o')
+            })
+            Remove-UserApp $step.FullName
+            if (Get-VerifiedApp $app) { throw (Get-Text 'Удаление не подтверждено.' 'Could not verify removal.') }
+            Write-Host (Get-Text "Удалено из профиля — $($app.Label)" "Removed from profile — $($app.Label)")
+        } catch {
+            $failed++
+            Write-Warning "$($app.Label) — $_"
+        }
+    }
+    if ($failed) { throw (Get-Text "Не удалось удалить приложений — $failed." "Failed to uninstall $failed apps.") }
+}
+
+function Install-UserApp($app) {
+    # Reuse an existing staged family if possible, otherwise let WinGet present Store terms.
+    try {
+        Add-AppxPackage -RegisterByFamilyName -MainPackage $app.Family -ErrorAction Stop
+    } catch { Write-Verbose "$($app.Label) — $_" }
+    if (Get-VerifiedApp $app) { return }
+    $client = Get-SetupWinGet
+    if (-not $client -or (Test-SetupAdmin)) {
+        throw (Get-Text 'Запустите откат с WinGet без повышения прав.' 'Run Undo with WinGet in a non-elevated shell.')
+    }
+    & $client install --exact --id $app.Product --source msstore --scope user --no-upgrade
+    if ($LASTEXITCODE -ne 0) { throw "WinGet ($LASTEXITCODE)" }
+}
+
+function Restore-SetupApps($context, [switch]$Preview) {
+    $paths = [IO.Directory]::GetFiles($context.Folder, 'store-*.json')
+    if (-not $paths.Count) { return }
+    $catalog = @{}
+    foreach ($app in Get-SetupApps) { $catalog["store-$($app.Product).json"] = $app }
+    Initialize-SetupAppx
+    $failed = 0
+    foreach ($path in $paths) {
+        $app = $catalog[[IO.Path]::GetFileName($path)]
+        $url = if ($app) { "https://apps.microsoft.com/detail/$($app.Product)" } else { '' }
+        try {
+            $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+            if (-not $app -or $record.Owner -isnot [string] -or $record.Owner -cne $context.Owner -or
+                $record.Action -isnot [string] -or $record.Action -cne 'RemoveStoreApp-v1' -or
+                $record.Family -isnot [string] -or $record.Family -cne $app.Family) {
+                throw (Get-Text 'Неверный журнал Store.' 'Invalid Store journal.')
+            }
+            if (-not (Get-VerifiedApp $app)) {
+                Write-Host (Get-Text "[Откат] Переустановить $($app.Label). $url" "[Undo] Reinstall $($app.Label). $url")
+                if ($Preview) { continue }
+                Install-UserApp $app
+                if (-not (Get-VerifiedApp $app)) { throw (Get-Text 'Переустановка не подтверждена.' 'Reinstallation could not be verified.') }
+            }
+            if (-not $Preview) {
+                [IO.File]::Move($path, [IO.Path]::Combine($context.Folder, "closed-store-$([guid]::NewGuid().ToString('N')).json"))
+            }
+        } catch {
+            $failed++
+            Write-Warning "$_ $url"
+        }
+    }
+    if ($failed) { throw (Get-Text "Не восстановлено приложений — $failed. Сохранены журналы. Повторите Undo." "Could not restore $failed apps. Journals retained. Retry Undo.") }
+}
+
+function Restore-SetupSoftware($context, [switch]$Preview) {
+    $failure = $null
+    try { Restore-SetupApps $context -Preview:$Preview }
+    catch { $failure = $_; Write-Warning "$_" }
+    Restore-SetupOneDrive $context -Preview:$Preview
+    if ($failure) { throw $failure }
+}
+
+function Restore-SetupBatches($context, $journals, $catalog, $device, [switch]$Preview) {
+    $failure = $null
+    foreach ($journal in $journals) {
+        try {
+            Restore-SetupChanges $journal.Changes $catalog -Preview:$Preview
+            if (-not $Preview) { Close-SetupJournal $journal.Path }
+        } catch { $failure = $_; Write-Warning "$_" }
+    }
+    if (-not $device) { Restore-SetupSoftware $context -Preview:$Preview }
+    if ($failure) { throw $failure }
+}
+
 function Invoke-WindowsSetup {
     [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
     param(
         [ValidateSet('Preview', 'List', 'Apply', 'Undo')]
         [string] $Mode = 'Preview',
         [string[]] $Groups,
+        [switch] $AllowRecallSnapshotDeletion,
         [ValidateSet('en', 'ru')]
         [string] $Language = $(if ($PSUICulture -match '^ru(-|$)') { 'ru' } else { 'en' })
     )
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
     $items = @(Get-SetupCatalog)
-    $catalog = @{}
-    foreach ($item in $items) { $catalog.Add($item.Id, $item) }
-    if ($PSBoundParameters.ContainsKey('Groups') -and $Mode -in 'Undo', 'List') {
-        throw (Get-Text 'Параметр -Groups доступен только для Preview и Apply. Undo отменяет все активные наборы.' 'Use -Groups only with Preview or Apply. Undo reverts all active batches.')
+    $apps = @(Get-SetupApps)
+    $defaults = 'Start','Explorer','Offers','Privacy','Bing','Widgets','Apps','OneDrive'
+    $appGroups = @($apps.Group | Select-Object -Unique)
+    $device = $null -ne $Groups -and $Groups.Count -eq 1 -and $Groups[0] -eq 'Device'
+    if ($PSBoundParameters.ContainsKey('Groups') -and ($Mode -eq 'List' -or ($Mode -eq 'Undo' -and -not $device))) {
+        throw (Get-Text 'Для Undo можно указать только -Groups Device или опустить -Groups.' 'Undo accepts only -Groups Device or no groups. List accepts no groups.')
     }
     if ($Mode -eq 'List') {
-        Write-Host (Get-Text 'Default = Start,Explorer,Offers,OneDrive. Дополнительные группы — Login, Work, Bing, QuietSync.' 'Default = Start,Explorer,Offers,OneDrive. Optional groups include Login, Work, Bing, QuietSync.')
+        Write-Host "Default = $($defaults -join ',')"
+        Write-Host "Apps = $($appGroups -join ',')"
+        Write-Host (Get-Text 'Отдельно — Login, Work, QuietSync. Device и Recall запускаются отдельно.' 'Optional groups include Login, Work and QuietSync. Run Device and Recall separately.')
         foreach ($item in $items) { Write-Host "[$($item.Group)] $($item.Label)" }
+        foreach ($app in $apps) { Write-Host (Get-Text "[$($app.Group)] Удалить $($app.Label) при успешной проверке" "[$($app.Group)] Uninstall $($app.Label) if checks pass") }
         Write-Host (Get-Text '[OneDrive] Удалить ненастроенный клиент текущего пользователя при успешной проверке.' '[OneDrive] Remove an unused per-user client if safety checks pass.')
         return
     }
     if (-not $PSBoundParameters.ContainsKey('Groups')) { $Groups = @('Default') }
-    $selected = foreach ($group in ($Groups -split ',')) {
+    $selected = @(foreach ($group in ($Groups -split ',')) {
         $name = $group.Trim()
-        if ($name -eq 'Default') { 'Start'; 'Explorer'; 'Offers'; 'OneDrive' }
-        elseif ($name -in $items.Group -or $name -eq 'OneDrive') { $name }
+        if ($name -eq 'Default') { $defaults }
+        elseif ($name -in $items.Group -or $name -in $appGroups -or $name -in 'OneDrive','Apps') { $name }
         else { throw (Get-Text "Неизвестная группа «$name». Посмотрите -Mode List." "Unknown group «$name». Use -Mode List to see available groups.") }
-    }
+    })
     if (-not $selected) { throw (Get-Text 'Не выбраны группы настроек.' 'No groups selected.') }
+    if ('Apps' -in $selected) { $selected += $appGroups }
+    if (('Device' -in $selected -and -not $device) -or ('Recall' -in $selected -and $selected.Count -ne 1)) {
+        throw (Get-Text 'Device и Recall запускаются только отдельными группами.' 'Run Device and Recall separately, without other groups.')
+    }
+    if ($AllowRecallSnapshotDeletion -and 'Recall' -notin $selected) { throw '-AllowRecallSnapshotDeletion requires -Groups Recall' }
+    if ('Recall' -in $selected) {
+        Write-Warning (Get-Text 'Политика Recall безвозвратно удаляет существующие снимки. Откат вернёт только настройку.' 'The Recall policy permanently deletes existing snapshots. Undo only restores the policy.')
+        if ($Mode -eq 'Apply' -and -not $WhatIfPreference -and -not $AllowRecallSnapshotDeletion) {
+            throw (Get-Text 'Для удаления снимков требуется -AllowRecallSnapshotDeletion.' 'Snapshot deletion requires -AllowRecallSnapshotDeletion.')
+        }
+    }
     $context = Get-SetupContext
-    Write-Host (Get-Text "Windows 11 $($context.Edition), сборка $($context.Build). Только текущий пользователь." "Windows 11 $($context.Edition), build $($context.Build). Current user only.")
+    if ($device) {
+        $context = $context.PSObject.Copy()
+        $context.Folder = Get-DeviceSetupFolder
+        Write-Host (Get-Text 'Device — политики всего компьютера. Для отката — -Mode Undo -Groups Device.' 'Device affects all users. Undo with -Mode Undo -Groups Device.')
+        if ($Mode -in 'Apply','Undo' -and -not $WhatIfPreference -and -not (Test-SetupAdmin)) {
+            throw (Get-Text 'Для Device нужен PowerShell от имени администратора.' 'Device requires an elevated PowerShell session.')
+        }
+    } else {
+        Write-Host (Get-Text "Windows 11 $($context.Edition), сборка $($context.Build). Только текущий пользователь." "Windows 11 $($context.Edition), build $($context.Build). Current user only.")
+    }
+    $items = @($items | Where-Object { $_.Machine -eq $device })
+    $catalog = @{}
+    foreach ($item in $items) { $catalog.Add($item.Id, $item) }
     if ($Mode -ne 'Undo') {
         $preferences = @($items | Where-Object { $_.Group -in $selected })
         $changes = @(Get-SetupPlan $preferences $context)
         Write-Host (Get-Text "Параметров реестра к изменению — $($changes.Count)." "Planned registry changes — $($changes.Count).")
+        $appPlan = @(Get-AppPlan @($apps | Where-Object { $_.Group -in $selected }) $context)
+        if ($appPlan.Count) {
+            Write-Warning (Get-Text 'Store — удаление может стереть данные приложений. Undo возвращает только приложения. Сохраните проекты и игровой прогресс отдельно.' 'Store removal may erase app data. Undo restores apps only. Back up projects and game progress first.')
+            if ('GamingServices' -in $appPlan.App.Group) {
+                Write-Warning (Get-Text 'Удаление Gaming Services может нарушить запуск игр из Xbox, Game Pass и Store. Windows управляет общими службами.' 'Removing Gaming Services can break Xbox, Game Pass and Store games. Windows manages the shared services.')
+            }
+        }
         $removeClient = 'OneDrive' -in $selected -and (Get-OneDrivePlan $context)
         if ($removeClient) {
             Write-Host (Get-Text '[OneDrive] Будет удалён клиент текущего пользователя. Откат переустановит клиент без восстановления настроек.' '[OneDrive] Will remove the current user client. Undo reinstalls the app without restoring its settings.')
@@ -520,8 +813,9 @@ function Invoke-WindowsSetup {
             Write-Host (Get-Text 'Предпросмотр. Все группы доступны через -Mode List. Для записи используйте -Mode Apply с теми же группами.' 'Preview only. Use -Mode List to see all groups. To apply these changes, use -Mode Apply with the same groups.')
             return
         }
-        if (-not $changes.Count -and -not $removeClient) { return }
+        if (-not $changes.Count -and -not $removeClient -and -not $appPlan.Count) { return }
         $action = Get-Text 'Применить настройки и сохранить копию' 'Apply settings and save a backup'
+        if ($appPlan.Count) { $action += Get-Text " и удалить приложений Store — $($appPlan.Count)" " and uninstall $($appPlan.Count) Store apps" }
         if ($removeClient) { $action += Get-Text ' и удалить OneDrive' ' and uninstall OneDrive' }
         if (-not $PSCmdlet.ShouldProcess('Windows', $action)) { return }
         [void][IO.Directory]::CreateDirectory($context.Folder)
@@ -532,12 +826,10 @@ function Invoke-WindowsSetup {
         }
         if ($WhatIfPreference) {
             $journals = @(Read-SetupJournals $context $catalog)
-            if (-not $journals.Count -and -not (Get-OneDriveRecord $context)) { Write-Host (Get-Text 'Активных копий нет.' 'No active backups.') }
-            foreach ($journal in $journals) { Restore-SetupChanges $journal.Changes $catalog -Preview }
-            Restore-SetupOneDrive $context -Preview
+            Restore-SetupBatches $context $journals $catalog $device -Preview
             return
         }
-        if (-not $PSCmdlet.ShouldProcess('Windows', (Get-Text 'Откатить настройки и при необходимости переустановить OneDrive' 'Undo settings and reinstall OneDrive if needed'))) { return }
+        if (-not $PSCmdlet.ShouldProcess('Windows', (Get-Text 'Откатить выбранный набор и при необходимости переустановить приложения' 'Undo this scope and reinstall removed apps where needed'))) { return }
     }
 
     # Serialize writers even across separate PowerShell sessions.
@@ -558,18 +850,29 @@ function Invoke-WindowsSetup {
                 else { Write-Warning (Get-Text "Нет права записи $($change.Id) ($($catalog[$change.Id].Label)). Пропускаю без изменения прав доступа." "Skipping $($change.Id) ($($catalog[$change.Id].Label)) because write access was denied. Permissions will stay unchanged.") }
             })
             if ($changes.Count -and -not $writable.Count) { throw (Get-Text 'Нет доступных для записи настроек.' 'No writable settings available.') }
-            if ($writable.Count) { Set-SetupChanges $writable $catalog $context }
+            $regular = @($writable | Where-Object { $_.Id -ne 'WidgetButton' })
+            if ($regular.Count) { Set-SetupChanges $regular $catalog $context }
+            # Recent builds can protect TaskbarDa even if its parent is writable.
+            $widget = @($writable | Where-Object { $_.Id -eq 'WidgetButton' })
+            if ($widget.Count) {
+                try { Set-SetupChanges $widget $catalog $context }
+                catch {
+                    if (-not (Test-AccessError $_.Exception)) { throw }
+                    Write-Warning (Get-Text 'Windows запрещает менять TaskbarDa. Скройте виджеты в параметрах панели задач.' 'Windows protects TaskbarDa. Hide Widgets in Taskbar settings.')
+                }
+            }
+            $appError = $null
+            if ($appPlan.Count) {
+                try { Remove-SetupApps $appPlan $context }
+                catch { $appError = $_; Write-Warning "$_"; }
+            }
             if ($removeClient) {
                 try { Remove-SetupOneDrive $context }
                 catch { throw (Get-Text "Ошибка OneDrive. Проверьте -Mode Undo -WhatIf. Ранее применённые настройки остаются в силе. $_" "OneDrive error. Review -Mode Undo -WhatIf. Earlier preferences remain applied. $_") }
             }
+            if ($appError) { throw (Get-Text "Ошибка Store. Проверьте -Mode Undo -WhatIf. $appError" "Store error. Review -Mode Undo -WhatIf. $appError") }
         } else {
-            if (-not $journals.Count -and -not (Get-OneDriveRecord $context)) { Write-Host (Get-Text 'Активных копий нет.' 'No active backups.'); return }
-            foreach ($journal in $journals) {
-                Restore-SetupChanges $journal.Changes $catalog
-                Close-SetupJournal $journal.Path
-            }
-            Restore-SetupOneDrive $context
+            Restore-SetupBatches $context $journals $catalog $device
             Write-Host (Get-Text "Откат завершён. Архив копий — $($context.Folder)" "Undo complete. Archived backups — $($context.Folder)")
         }
         Write-Host (Get-Text 'Выйдите из учётной записи и войдите снова. Проверьте результат в интерфейсе Windows.' 'Sign out and sign back in, then check the results in Windows.')

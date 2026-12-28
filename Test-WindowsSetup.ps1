@@ -6,13 +6,43 @@ Set-StrictMode -Version 3.0
 
 $sandbox = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'WindowsSetup-Test-' + [guid]::NewGuid().ToString('N'))
 $contextForTest = [pscustomobject]@{
-    Owner = 'mock-device/mock-user'; Build = 26100; Edition = 'Professional'; Folder = $sandbox
+    Owner = 'mock-device/mock-user'; Build = 26100; Revision = 4000; Edition = 'Professional'; Folder = $sandbox
 }
 $fake = @{
     Registry = @{}; Writes = 0; Denied = ''; FailAfter = 0; Drop = ''; Policy = $null; Unreadable = ''
 }
 function Get-SetupContext { return $contextForTest }
+function Get-DeviceSetupFolder { return [IO.Path]::Combine($sandbox,'Device') }
 function Get-MachinePolicy($item) { return $fake.Policy }
+$store = @{
+    Installed = @{}; Removed = @(); Restored = @(); Data = ''; Block = ''; BadFamily = ''
+    WinGet = $true; FailRestore = $false; FailRemove = $false; Admin = $false; FailScan = $false
+}
+function Test-SetupAdmin { return $store.Admin }
+function Initialize-SetupAppx { if ($store.FailScan) { throw 'Mock AppX unavailable' } }
+function Get-SetupWinGet { if ($store.WinGet) { return 'Mock' } }
+function Get-UserApp($app) {
+    if ($store.Installed[$app.Family]) {
+        [pscustomobject]@{
+            Name = $app.Name; PackageFullName = $app.Name + '_1.0.0.0_x64__mock'
+            PackageFamilyName = if ($store.BadFamily -eq $app.Name) { 'unknown' } else { $app.Family }
+            Status = 'Ok'; IsFramework = $false; IsResourcePackage = $false; IsDevelopmentMode = $false
+            NonRemovable = $store.Block -eq $app.Name; SignatureKind = 'Store'
+        }
+    }
+}
+function Test-UserAppData($app) { return $store.Data -eq $app.Name }
+function Remove-UserApp($fullName) {
+    $item = @(Get-SetupApps | Where-Object { ($_.Name + '_1.0.0.0_x64__mock') -eq $fullName })[0]
+    if (-not [IO.File]::Exists([IO.Path]::Combine($sandbox, "store-$($item.Product).json"))) { throw 'Missing app journal' }
+    $store.Removed += $item.Family
+    if (-not $store.FailRemove) { $store.Installed.Remove($item.Family) }
+}
+function Install-UserApp($app) {
+    if ($store.FailRestore) { throw 'Mock offline' }
+    $store.Restored += $app.Family
+    $store.Installed[$app.Family] = $true
+}
 # No real detection, installer discovery or process creation, including on failure.
 $drive = @{
     State = 'Absent'; Usage = 'Unused'; Busy = $false; Signed = $true
@@ -44,6 +74,10 @@ function Start-OneDriveChange([switch]$Restore) {
 # Exercise the real read, access, write and delete adapters against in-memory keys.
 $registryRoot = [pscustomobject]@{ Keys = @{} }
 function Get-UserRegistry { return $registryRoot }
+function Get-SetupRegistry($item) {
+    if ($item.Machine) { return $deviceRoot }
+    return $registryRoot
+}
 function Set-SimulatedValue($id, $value) {
     if (-not $id) { throw 'Unknown target in simulated registry' }
     $fake.Writes++
@@ -65,8 +99,11 @@ $registryRoot | Add-Member ScriptMethod OpenSubKey {
 }
 $registryRoot | Add-Member ScriptMethod Dispose {}
 $registryRoot | Add-Member ScriptMethod CreateSubKey { param($path) return $this.Keys[$path] }
+$deviceRoot = $registryRoot.PSObject.Copy()
+$deviceRoot.Keys = @{}
 foreach ($pref in Get-SetupCatalog) {
-    if (-not $registryRoot.Keys.ContainsKey($pref.Path)) {
+    $hive = Get-SetupRegistry $pref
+    if (-not $hive.Keys.ContainsKey($pref.Path)) {
         $key = [pscustomobject]@{ Ids = @{} }
         $key | Add-Member ScriptMethod GetValueNames {
             foreach ($name in $this.Ids.Keys) {
@@ -86,9 +123,9 @@ foreach ($pref in Get-SetupCatalog) {
             Set-SimulatedValue $this.Ids[$name] $value
         }
         $key | Add-Member ScriptMethod Dispose {}
-        $registryRoot.Keys.Add($pref.Path, $key)
+        $hive.Keys.Add($pref.Path, $key)
     }
-    $registryRoot.Keys[$pref.Path].Ids.Add($pref.Name, $pref.Id)
+    $hive.Keys[$pref.Path].Ids.Add($pref.Name, $pref.Id)
 }
 function Assert-True([bool]$condition, [string]$message) {
     if (-not $condition) { throw "FAILED: $message" }
@@ -115,8 +152,8 @@ function Invoke-TestSetup([string]$action, [string]$selection) {
 $script:passed = 0
 try {
     $catalog = @(Get-SetupCatalog)
-    Assert-True ($catalog.Count -eq 22) 'expected catalog size'
-    Assert-True (@($catalog | Group-Object Path, Name | Where-Object Count -ne 1).Count -eq 0) 'unique targets'
+    Assert-True ($catalog.Count -eq 36) 'expected catalog size'
+    Assert-True (@($catalog | Group-Object Machine, Path, Name | Where-Object Count -ne 1).Count -eq 0) 'unique targets'
     Assert-True (@($catalog | Where-Object { $_.Path -notlike 'Software\*' -or $_.Value -notin 0,1 }).Count -eq 0) 'scope'
     Invoke-WindowsSetup *> $null
     Invoke-TestSetup List
@@ -133,15 +170,15 @@ try {
     Assert-True (-not $fake.Registry.ContainsKey('Extensions') -and -not $fake.Registry.ContainsKey('Sync')) 'optional settings excluded'
     $writes = $fake.Writes
     Invoke-TestSetup Apply
-    Assert-True ($fake.Writes -eq $writes -and @(Get-ActiveFiles).Count -eq 1) 'idempotent and original snapshot retained'
+    Assert-True ($fake.Writes -eq $writes -and @(Get-ActiveFiles).Count -eq 2) 'idempotent and original snapshot retained'
     Invoke-TestSetup Apply 'Default,Work,Login'
-    Assert-True ($fake.Registry.Extensions -eq 0 -and @(Get-ActiveFiles).Count -eq 2) 'incremental snapshot'
+    Assert-True ($fake.Registry.Extensions -eq 0 -and @(Get-ActiveFiles).Count -eq 3) 'incremental snapshot'
     Assert-True ($fake.Registry.RestartApps -eq 0 -and $fake.Registry.Highlights -eq 0) 'restart and search preferences'
     $fake.Registry.Home = 7
     $writes = $fake.Writes
     Assert-Failure { Invoke-TestSetup Apply 'Explorer' } 'Home'
     Invoke-WindowsSetup -Mode Undo -WhatIf *> $null
-    Assert-True ($fake.Writes -eq $writes -and @(Get-ActiveFiles).Count -eq 2) 'undo preview does not close journals'
+    Assert-True ($fake.Writes -eq $writes -and @(Get-ActiveFiles).Count -eq 3) 'undo preview does not close journals'
     Invoke-TestSetup Undo
     Assert-True ($fake.Registry.Home -eq 7 -and $fake.Registry.ThisPC -eq 2 -and $fake.Registry.SoftLanding -eq -1) 'manual drift and signed DWORD'
     Assert-True ($fake.Registry.Count -eq 6 -and $fake.Registry.Tips -eq 0 -and $fake.Registry.Unrelated -eq 38) 'exact value restoration'
@@ -208,11 +245,11 @@ try {
     $contextForTest.Owner = 'foreign'
     Assert-Failure { Invoke-TestSetup Undo } 'active-'
     $contextForTest.Owner = 'mock-device/mock-user'
-    $duplicate = [IO.Path]::Combine($sandbox, "active-$([guid]::NewGuid().ToString('N'))-1.json")
+    $duplicate = [IO.Path]::Combine($sandbox, "active-$([guid]::NewGuid().ToString('N'))-2.json")
     [IO.File]::Copy($path, $duplicate)
     Assert-Failure { Invoke-TestSetup Undo } 'active-'
     [IO.File]::Delete($duplicate)
-    foreach ($invalid in '{', $valid.Replace('WebResults','NotAnId'), ($valid -replace '"After":\s*0', '"After": 2'), ($valid -replace '"Before":\s*null', '"Before": "text"')) {
+    foreach ($invalid in '{', $valid.Replace('WebResults','NotAnId'), $valid.Replace('WebResults','WidgetBoard'), ($valid -replace '"After":\s*0', '"After": 2'), ($valid -replace '"Before":\s*null', '"Before": "text"')) {
         [IO.File]::WriteAllText($path, $invalid)
         Assert-Failure { Invoke-TestSetup Undo } '.'
     }
@@ -234,8 +271,9 @@ try {
     Assert-True ($fake.Registry.Count -eq 1 -and $fake.Registry.Gallery -eq 0) 'undo only attempted writes'
     $fake.Registry = @{ Gallery = 1; Extensions = 1; RestartApps = 1; WebResults = 1; Sync = 1 }
     Invoke-TestSetup Apply 'Default,Login,Work,Bing,QuietSync'
-    Assert-True ($fake.Registry.Count -eq $catalog.Count) 'all groups'
-    foreach ($pref in $catalog) {
+    $userSettings = @($catalog | Where-Object { -not $_.Machine -and $_.Group -ne 'Recall' })
+    Assert-True ($fake.Registry.Count -eq $userSettings.Count) 'all regular groups'
+    foreach ($pref in $userSettings) {
         Assert-True ($fake.Registry[$pref.Id] -eq $pref.Value) "applied $($pref.Id)"
     }
     Invoke-TestSetup Undo
@@ -251,7 +289,7 @@ try {
     foreach ($lang in 'ru','en') {
         $lines = @(Invoke-WindowsSetup -Mode List -Language $lang 6>&1)
         $match = if ($lang -eq 'ru') { 'Галерея' } else { 'Gallery' }
-        Assert-True ($lines.Count -eq 24 -and ($lines -match $match).Count -eq 1) "list $lang"
+        Assert-True ($lines.Count -eq ($catalog.Count + @(Get-SetupApps).Count + 4) -and ($lines -match $match).Count -eq 1) "list $lang"
         Invoke-WindowsSetup -Mode Preview -Language $lang *> $null
     }
     Invoke-WindowsSetup -Mode Apply -Groups OneDrive -WhatIf *> $null
@@ -315,7 +353,100 @@ try {
     $drive.State = 'Absent'
     Invoke-TestSetup Undo
     Assert-True ($drive.State -eq 'User' -and $drive.Restores -eq 3) 'interrupted removal recovered'
-    Write-Output "PASS $script:passed checks in PowerShell $($PSVersionTable.PSVersion). Simulated registry and OneDrive only."
+    $drive.State = 'Absent'
+    $fake.Registry = @{ Diagnostics = 0; AdsId = 1 }
+    Invoke-TestSetup Apply Privacy
+    Assert-True ($fake.Registry.Diagnostics -eq 0 -and $fake.Registry.AdsId -eq 0) 'never relax an existing diagnostic policy'
+    Invoke-TestSetup Undo
+    Assert-True ($fake.Registry.Diagnostics -eq 0 -and $fake.Registry.AdsId -eq 1) 'restore advertising preference'
+    $fake.Registry = @{}
+    Assert-Failure { Invoke-TestSetup Apply 'Recall,Default' } 'Recall'
+    Assert-Failure { Invoke-TestSetup Apply Recall } 'AllowRecallSnapshotDeletion'
+    Invoke-WindowsSetup -Mode Apply -Groups Recall -WhatIf *> $null
+    $contextForTest.Revision = 100
+    Invoke-WindowsSetup -Mode Apply -Groups Recall -AllowRecallSnapshotDeletion *> $null
+    Assert-True ($fake.Registry.Count -eq 0) 'Recall skips old builds and requires consent'
+    $contextForTest.Revision = 4000
+    Invoke-WindowsSetup -Mode Apply -Groups Recall -AllowRecallSnapshotDeletion *> $null
+    Assert-True ($fake.Registry.NoSnapshots -eq 1 -and $fake.Registry.Count -eq 1) 'Recall explicit choice only'
+    Invoke-TestSetup Undo
+    Assert-Failure { Invoke-TestSetup Apply 'Default,Device' } 'Device'
+    Assert-Failure { Invoke-TestSetup Apply Device } 'Device'
+    $store.Admin = $true
+    $contextForTest.Edition = 'Core'
+    Invoke-TestSetup Apply Device
+    Assert-True ($fake.Registry.Count -eq 0) 'unsupported edition'
+    $contextForTest.Edition = 'Professional'
+    Invoke-TestSetup Apply Device
+    Assert-True ($fake.Registry.Count -eq 4 -and $fake.Registry.WidgetBoard -eq 0 -and -not $fake.Registry.ContainsKey('WebPolicy')) 'Pro machine policies'
+    Invoke-TestSetup Undo
+    Assert-True ($fake.Registry.Count -eq 4 -and $contextForTest.Folder -eq $sandbox) 'profile undo cannot touch machine policies'
+    Invoke-TestSetup Undo Device
+    Assert-True ($fake.Registry.Count -eq 0) 'separate machine rollback'
+    $contextForTest.Edition = 'Enterprise'
+    Invoke-TestSetup Apply Device
+    Assert-True ($fake.Registry.Count -eq 5 -and $fake.Registry.WebPolicy -eq 0) 'Enterprise web policy'
+    Invoke-TestSetup Undo Device
+    $store.Admin = $false
+    $contextForTest.Edition = 'Professional'
+
+    $apps = @(Get-SetupApps)
+    Assert-True ($apps.Count -eq 17 -and @($apps | Group-Object Product | Where-Object Count -ne 1).Count -eq 0) 'unique Store IDs'
+    foreach ($app in $apps) {
+        Assert-True ($app.Family -match '^[A-Za-z0-9.]+_[a-z0-9]{13}$' -and $app.Product -match '^[A-Z0-9]{12}$') "exact Store identity $($app.Label)"
+        $store.Installed[$app.Family] = $true
+    }
+    $keep = 'Microsoft.WindowsStore','Microsoft.DesktopAppInstaller','Microsoft.WindowsCalculator','Microsoft.XboxIdentityProvider','Microsoft.WindowsTerminal','Microsoft.Windows.Photos'
+    foreach ($name in $keep) { $store.Installed["$($name)_8wekyb3d8bbwe"] = $true }
+    $gaming = 'Microsoft.GamingServices_8wekyb3d8bbwe'
+    $clip = 'Clipchamp.Clipchamp_yxz26nhyzhsrt'
+    $copilot = 'Microsoft.Copilot_8wekyb3d8bbwe'
+    Invoke-TestSetup Preview
+    Invoke-WindowsSetup -Mode Apply -WhatIf *> $null
+    $store.WinGet = $false
+    Invoke-TestSetup Apply Apps
+    $store.WinGet = $true
+    $store.FailScan = $true
+    Invoke-TestSetup Apply Apps
+    $store.FailScan = $false
+    Assert-True ($store.Removed.Count -eq 0) 'Store dry run and missing tooling'
+    $store.Data = 'Clipchamp.Clipchamp'
+    $store.BadFamily = 'Microsoft.Copilot'
+    $store.Block = 'Microsoft.GamingServices'
+    Invoke-TestSetup Apply
+    Assert-True ($store.Removed.Count -eq 14 -and $store.Installed[$gaming] -and $store.Installed[$copilot] -and $store.Installed[$clip]) 'skip data, wrong publisher and protected services'
+    Assert-True ($store.Installed.Count -eq $keep.Count + 3 -and 'Microsoft.XboxGamingOverlay_8wekyb3d8bbwe' -in $store.Removed) 'only selected packages removed'
+    Invoke-WindowsSetup -Mode Undo -WhatIf *> $null
+    Assert-True ($store.Restored.Count -eq 0) 'Store Undo preview'
+    $store.Installed['Microsoft.GamingApp_8wekyb3d8bbwe'] = $true
+    $fake.Drop = 'Home'
+    Assert-Failure { Invoke-TestSetup Undo } 'Undo'
+    Assert-True ($store.Restored.Count -eq 13 -and 'Microsoft.GamingApp_8wekyb3d8bbwe' -notin $store.Restored) 'restore software despite registry failure, leave manual reinstall'
+    $fake.Drop = ''
+    Invoke-TestSetup Undo
+    $store.Block = $store.BadFamily = $store.Data = ''
+    Invoke-TestSetup Apply GamingServices
+    Assert-True (-not $store.Installed[$gaming] -and $store.Installed[$copilot]) 'explicit Gaming Services removal'
+    $store.FailRestore = $true
+    Assert-Failure { Invoke-TestSetup Undo } 'Undo'
+    $store.FailRestore = $false
+    $ticket = [IO.Path]::Combine($sandbox,'store-9MWPM2CQNLHN.json')
+    $original = [IO.File]::ReadAllText($ticket)
+    [IO.File]::WriteAllText($ticket,$original.Replace($gaming,$copilot))
+    Assert-Failure { Invoke-TestSetup Undo } 'Undo'
+    Assert-True (-not $store.Installed[$gaming]) 'foreign package rejected'
+    [IO.File]::WriteAllText($ticket,$original)
+    Invoke-TestSetup Undo
+    Assert-True ($store.Installed[$gaming] -and -not [IO.File]::Exists($ticket)) 'recover from offline restoration'
+    $store.FailRemove = $true
+    Assert-Failure { Invoke-TestSetup Apply Copilot } 'Store'
+    $store.FailRemove = $false
+    Invoke-TestSetup Undo
+    Invoke-TestSetup Apply
+    Assert-True ($store.Installed.Count -eq $keep.Count -and -not $store.Installed[$gaming]) 'all unused apps including Gaming Services removed by default'
+    Invoke-TestSetup Undo
+    Assert-True ($store.Installed.Count -eq ($keep.Count + $apps.Count) -and $fake.Registry.Count -eq 0) 'restore entire profile'
+    Write-Output "PASS $script:passed checks in PowerShell $($PSVersionTable.PSVersion). Simulated registry, Store and OneDrive only."
 } finally {
     # Remove only files in this unique, flat scratch directory. Never recurse.
     if ([IO.Directory]::Exists($sandbox)) {
@@ -323,11 +454,15 @@ try {
         if ($dir.FullName -ne [IO.Path]::GetFullPath($sandbox) -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Unexpected scratch directory'
         }
-        foreach ($file in [IO.Directory]::GetFiles($sandbox)) {
-            if ([IO.Path]::GetFileName($file) -match '^(writer\.lock|(active|closed)-[0-9a-f]{32}-\d+\.json|[0-9a-f]{32}\.tmp|onedrive-(pending|removed)\.json|closed-onedrive-[0-9a-f]{32}\.json)$') {
-                [IO.File]::Delete($file)
+        foreach ($folder in @([IO.Path]::Combine($sandbox,'Device'),$sandbox)) {
+            if (-not [IO.Directory]::Exists($folder)) { continue }
+            if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link' }
+            foreach ($file in [IO.Directory]::GetFiles($folder)) {
+                if ([IO.Path]::GetFileName($file) -match '^(writer\.lock|(active|closed)-[0-9a-f]{32}-\d+\.json|[0-9a-f]{32}\.tmp|onedrive-(pending|removed)\.json|closed-(onedrive|store)-[0-9a-f]{32}\.json|store-[a-z0-9]{12}\.json)$') {
+                    [IO.File]::Delete($file)
+                }
             }
+            [IO.Directory]::Delete($folder)
         }
-        [IO.Directory]::Delete($sandbox)
     }
 }

@@ -2,125 +2,202 @@
 
 # NoThanks365
 
-[Скачать ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) · [Лицензия MIT](LICENSE) · [English version](README.md)
+[Скачать ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) · [Лицензия MIT](LICENSE) · [Запуск](#запуск) · [Откат](#откат)
 
-Windows 11 опять предлагает завершить настройку компьютера. Спасибо, я уже закончил.
-
-Скрипт настраивает «Пуск», Проводник и предложения Windows для текущего пользователя. При запуске без параметров он **только показывает план**.
+Windows 11 снова предлагает завершить настройку компьютера. Спасибо, я уже закончил. **Запуск без параметров только показывает план.**
 
 > [!WARNING]
-> При применении набора `Default` скрипт попытается удалить ненастроенный клиент OneDrive. **Чтобы оставить OneDrive**, укажи `-Groups "Start,Explorer,Offers"` и при просмотре, и при применении.
->
-> Изменения на реальном ПК с Windows 11, удаление OneDrive и его повторная установка пока не проверены. Перед первым применением сохрани важные данные отдельно. Журнал отката не заменяет резервную копию.
+> **Стандартный набор может удалить приложения из Store, включая Xbox, Game Bar и Gaming Services, а также клиент OneDrive.** Чтобы оставить все приложения, выбери [только настройки](#оставить-все-приложения). При удалении возможна потеря локальных данных и доступа к играм Game Pass. Удаление и откат проверялись только на симуляции. Заранее сохрани копии важных файлов.
 
-## Быстрый старт
+## В стандартном наборе
 
-Открой обычный 64-разрядный PowerShell в папке с `WindowsSetup.ps1` под своей учётной записью, без повышения прав. Сначала посмотри план и список групп.
+`Default` = `Start,Explorer,Offers,Privacy,Bing,Widgets,Apps,OneDrive`. Скрипт нацелен на текущий профиль. Для Gaming Services есть оговорка ниже.
 
-**Windows PowerShell 5.1** входит в состав Windows 11.
+✅ Включено при применении `Default` · ⚙️ Только по выбору · 🛡️ Скрипт сохраняет
+
+Галочка означает, что действие входит в план. Фактический результат зависит от сборки Windows, прав и состояния приложения.
+
+| Действие | Группа | Что важно знать |
+| --- | --- | --- |
+| ✅ Скрыть раздел «Рекомендуем» | `Start` | Windows 11 22H2 и новее, от Pro. Заданная политика важнее. |
+| ✅ Убрать советы и предложения приложений из «Пуска» | `Start` | На Home доступна только эта часть группы. |
+| ✅ Открывать «Этот компьютер» по Win+E | `Explorer` | Меняется стартовая страница Проводника. |
+| ✅ Скрыть раздел «Главная» слева | `Explorer` | Закреплённые папки останутся. |
+| ✅ Скрыть раздел «Галерея» слева | `Explorer` | Фотографии и папки останутся. |
+| ✅ Убрать приветствие после обновлений | `Offers` | Обновления продолжат работать. |
+| ✅ Убрать напоминания завершить настройку | `Offers` | Уведомления учётной записи сохранятся. |
+| ✅ Убрать советы и обучающие подсказки | `Offers` | Только в интерфейсе Windows. |
+| ✅ Скрыть предложения в «Параметрах» | `Offers` | Отключает несколько источников рекомендаций. |
+| ✅ Убрать рекламу приложений в меню «Поделиться» | `Offers` | Само меню останется. |
+| ✅ Отключить уведомления с рекламой сервисов | `Offers` | Остальные каналы уведомлений сохранятся. |
+| ✅ Отключить автоустановку предлагаемых приложений | `Offers` | Уже установленные программы обрабатывает `Apps`. |
+| ✅ Скрыть тематические подборки в поиске | `Offers` | Локальный поиск остаётся. |
+| ✅ Убрать советы и надписи на экране блокировки | `Offers` | Фон сохраняется. |
+| ✅ Отключить рекламный идентификатор приложений | `Privacy` | После включения Windows может выдать новый ID. |
+| ✅ Отключить персональные предложения по данным диагностики | `Privacy` | Другая реклама может остаться. |
+| ✅ Ограничить отправку образцов текста и рукописного ввода | `Privacy` | Способы ввода сохранятся. |
+| ✅ Оставить только обязательную диагностику Windows | `Privacy` | Редакции от Pro. Обязательные данные по-прежнему отправляются. |
+| ✅ Ограничить веб-результаты в «Пуске» | `Bing` | Зависит от сборки. **Проводник также перестанет сохранять запросы.** |
+| ✅ Скрыть кнопку виджетов | `Widgets` | Если `TaskbarDa` защищён, скрипт пропустит его. Панель может работать. |
+
+### Удаление приложений
+
+`Apps` объединяет `Copilot`, `News`, `Clipchamp`, `Games`, `Xbox` и `GamingServices`. Каждую группу можно выбрать отдельно. `OneDrive` выбирается независимо.
+
+| Действие | Группа | Что важно знать |
+| --- | --- | --- |
+| ✅ Удалить приложение Copilot | `Copilot` | Только `Microsoft.Copilot`. |
+| ✅ Удалить «Новости» MSN | `News` | Панель виджетов останется. |
+| ✅ Удалить «Погоду» MSN | `News` | Виджеты погоды настраиваются отдельно. |
+| ✅ Удалить Clipchamp | `Clipchamp` | Заранее сохрани копии проектов. |
+| ✅ Удалить выбранные предустановленные игры | `Games` | Только игры из списка ниже. Можно потерять сохранения. |
+| ✅ Удалить Xbox, если Windows разрешает | `Xbox` | Для Game Pass сохрани `Microsoft.GamingApp`. |
+| ✅ Удалить Xbox Game Bar, если Windows разрешает | `Xbox` | Перестанут работать Win+G и запись через Game Bar. |
+| ✅ Удалить пакет Gaming Services для текущего профиля | `GamingServices` | Может нарушить запуск и установку игр Xbox, Game Pass и Microsoft Store. Общие службы могут остаться. |
+| ✅ Удалить ненастроенный клиент OneDrive | `OneDrive` | Только установка для текущего пользователя без признаков использования. |
+
+**Игры** · Microsoft Solitaire Collection, Candy Crush Saga, Candy Crush Soda Saga, March of Empires (обе версии), Disney Magic Kingdoms, Bubble Witch 3 Saga, FarmVille 2 Country Escape, Asphalt 8 и Asphalt 9 (Legends).
+
+## Только по выбору
+
+| Действие | Группа | Что важно знать |
+| --- | --- | --- |
+| ⚙️ Не открывать приложения повторно при входе | `Login` | Обычная автозагрузка продолжит работать. |
+| ⚙️ Показывать расширения файлов | `Work` | Имена файлов на диске не изменятся. |
+| ⚙️ Добавить «Завершить задачу» на панели задач | `Work` | При завершении возможна потеря несохранённой работы. |
+| ⚙️ Скрыть уведомления поставщиков синхронизации | `QuietSync` | Вместе с рекламой могут исчезнуть полезные сообщения. |
+| ⚙️ Отключить панель виджетов и ленту | `Device` | Для всех пользователей, нужны права администратора. |
+| ⚙️ Запретить публикацию действий пользователя | `Device` | Прежняя история не очищается. |
+| ⚙️ Запретить загрузку истории действий в облако | `Device` | Для всего компьютера. |
+| ⚙️ Оставить обязательную диагностику для всего ПК | `Device` | Отправка обязательных данных сохранится. |
+| ⚙️ Запретить веб-результаты в поиске Windows | `Device` | Только Enterprise, Education и IoT Enterprise. |
+| ⚙️ Запретить новые снимки Recall | `Recall` | **Windows безвозвратно удалит прежние снимки.** |
+
+`Device` действует на весь компьютер в Windows 11 Pro, Enterprise, Education и IoT Enterprise. Запускай эту группу отдельно от имени администратора. Для `Recall` нужно отдельное подтверждение.
+
+## Что сохраняется
+
+| Что сохраняется | Компоненты |
+| --- | --- |
+| 🛡️ Защита | Microsoft Defender, брандмауэр Windows, SmartScreen, UAC, Windows Update |
+| 🛡️ Компоненты Windows | Индексирование, Microsoft Store, App Installer, WinGet, WebView2. Скрипт не отключает и не удаляет службы вручную. |
+| 🛡️ Разработка и сеть | Git, VPN, SSH, сетевые адаптеры и DNS |
+| 🛡️ Виртуализация | WSL 2, VMware, Docker, Hyper-V |
+| 🛡️ Игры и лаунчеры | Steam, Battle.net, другие сторонние лаунчеры, античиты, игровой режим Windows, Xbox Identity Provider |
+| 🛡️ Полезные приложения | Калькулятор, Блокнот, Paint, Фотографии, Ножницы, Терминал, Быстрая помощь |
+
+## Запуск
+
+Распакуй архив и проверь [WindowsSetup.ps1](WindowsSetup.ps1). В его папке открой обычный 64-разрядный PowerShell под своей учётной записью. Windows PowerShell 5.1 входит в Windows 11. Для PowerShell 7 замени `powershell.exe` на `pwsh`.
+
+`List` перечисляет доступные настройки. `Preview` показывает план без изменений на ПК. Добавь `-Verbose`, чтобы увидеть пути в реестре.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode List
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview
 ```
 
-**PowerShell 7** подойдёт, если он уже установлен. Во всех примерах можно заменить `powershell.exe` на `pwsh`.
+На русскоязычной Windows сообщения выводятся по-русски, на остальных системах — по-английски. Выбрать язык можно через `-Language en` или `-Language ru`. `RemoteSigned` действует только для этого процесса. Если Windows блокирует запуск, проверь источник файла и правила компьютера.
+
+### Оставить все приложения
+
+Выполни первую команду и проверь план, затем выполни вторую. В обеих командах исключены `Apps` и `OneDrive`.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Language ru
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups "Start,Explorer,Offers,Privacy,Bing,Widgets"
 ```
-
-На компьютере с русским интерфейсом сообщения по умолчанию выводятся на русском, в остальных случаях — на английском. Язык можно выбрать вручную через `-Language ru` или `-Language en`. Имена групп и режимов всегда английские.
-
-Параметр `RemoteSigned` действует только в запущенном процессе. Если Windows блокирует скачанный файл, проверь его источник, содержимое и правила компьютера перед запуском.
-
-### Применить настройки и оставить OneDrive
-
-Сначала выполни первую команду. Если план подходит, выполни вторую.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups "Start,Explorer,Offers"
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups "Start,Explorer,Offers"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups "Start,Explorer,Offers,Privacy,Bing,Widgets"
 ```
 
-### Применить стандартный набор с проверкой OneDrive
+`-Groups` заменяет стандартный набор. Например, `-Groups "Start,Explorer"` выберет только «Пуск» и Проводник, а `-Groups "Default,Work"` добавит `Work` к полному набору. Указывай одинаковые группы при просмотре и применении.
 
-Если посмотрел план `Default` и согласен с возможным удалением клиента, выполни команду ниже.
+**Нужен Xbox для Game Pass?** Чтобы оставить Xbox, Game Bar и Gaming Services, укажи в обеих командах `-Groups "Start,Explorer,Offers,Privacy,Bing,Widgets,Copilot,News,Clipchamp,Games,OneDrive"`. Наборы `Default` и `Apps` включают обе группы `Xbox` и `GamingServices`.
+
+### Применить стандартный набор с удалением приложений
+
+**Приложения Store.** Лучше запускать на новой Windows до первого открытия приложений. Скрипт проверяет точные имена семейств пакетов AppX текущего пользователя. Пакеты для новых пользователей остаются. Без App Installer или WinGet, а также при обнаружении данных приложения скрипт пропустит удаление. Он проверяет папки LocalState, RoamingState, LocalCache, Settings и SystemAppData. В них могут быть служебные файлы даже у нового приложения. Данные в других местах могут остаться незамеченными. **Возможна потеря настроек, кэша, проектов и сохранений игр.**
+
+**Xbox.** Группа `Xbox` удаляет только `Microsoft.GamingApp` и `Microsoft.XboxGamingOverlay`. Защищённые пакеты сохраняются. После удаления Game Bar при запуске игры или нажатии горячих клавиш Windows может предложить найти приложение для `ms-gamingoverlay`.
+
+**Gaming Services.** Скрипт запрашивает удаление только `Microsoft.GamingServices` для текущего пользователя и проверяет, исчез ли пакет из его профиля. Установкой общих служб управляет Windows. Если это последний профиль, Windows может удалить их вместе с пакетом. При отказе скрипт не переходит к удалению для всех пользователей. Для возврата может потребоваться [установка из Store](https://apps.microsoft.com/detail/9MWPM2CQNLHN) с правами администратора. После восстановления проверь запуск нужных игр.
+
+**OneDrive.** Скрипт использует штатный установщик Windows с проверенной подписью Microsoft и параметром `/uninstall`. При общей установке, признаках привязки аккаунта, наличии файлов OneDrive, перенаправлении папок или неопределённом состоянии удаление пропускается. Вручную папки OneDrive не удаляются. Если на этом ПК уже была синхронизация, исключи `OneDrive`.
+
+Если тебя устраивает план стандартного набора, примени его.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply
 ```
 
-## Что меняется
+### Политики компьютера
 
-`Default` включает `Start`, `Explorer`, `Offers` и `OneDrive`. Параметр `-Groups` заменяет стандартный набор. Например, `-Groups "Default,Work"` добавит рабочие настройки, а `-Groups OneDrive` выберет только клиент синхронизации.
+Открой отдельное окно от имени администратора. Проверь вывод первой команды перед запуском второй. `ConnectedSearchUseWeb` применяется только на Enterprise, Education и IoT Enterprise. `AllowTelemetry=1` ограничивает диагностику Windows обязательными данными. У сторонних программ собственные настройки.
 
-В каталоге 22 параметра реестра типа DWORD для текущего пользователя. Из них 17 входят в стандартный набор. Добавь `-Verbose` к команде просмотра, чтобы увидеть пути и имена параметров.
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups Device
+```
 
-| Группа | Параметров | Что изменится |
-| --- | ---: | --- |
-| `Start` | 2 | Отключает советы и предложения приложений в «Пуске». Пытается скрыть весь раздел «Рекомендуем», если это допускают редакция Windows и политики компьютера. |
-| `Explorer` | 3 | По Win+E открывает «Этот компьютер». Скрывает «Главная» и «Галерея» слева. Файлы, фотографии и закреплённые папки остаются на месте. |
-| `Offers` | 4 | Убирает приветствие после обновлений, напоминания завершить настройку устройства, советы по работе с Windows и обучающие подсказки. |
-| `Offers` | 4 | Скрывает предложения в разных разделах «Параметров» Windows. За них отвечают четыре отдельных переключателя. |
-| `Offers` | 4 | Убирает продвижение приложений в меню «Поделиться», уведомления с предложениями сервисов и тематические подборки в поиске. Отключает автоматическую установку предлагаемых приложений. Уже установленные программы остаются. |
-| `Login` | 1 | Отключает повторное открытие поддерживаемых приложений при входе. Обычная автозагрузка продолжает работать. |
-| `Work` | 2 | Показывает расширения файлов и добавляет «Завершить задачу» в меню приложения на панели задач. При принудительном завершении можно потерять несохранённую работу. |
-| `Bing` | 1 | Пытается убрать веб-результаты Bing из поиска Windows. Некоторые сборки игнорируют эту настройку. |
-| `QuietSync` | 1 | Скрывает уведомления поставщиков синхронизации в Проводнике. Вместе с рекламой могут исчезнуть полезные сообщения. |
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups Device
+```
 
-Все три строки `Offers` применяются вместе. Скрипт пропускает недоступные параметры и сохраняет уже заданную политику «Пуска». Скрытие всего раздела поддерживается с Windows 11 22H2 на Pro, Enterprise, Education и IoT Enterprise. На Home группа `Start` ограничивается советами. Скрипт не отключает защиту, службы, индексирование, виртуализацию или обновления Windows. Ускорение системы не гарантируется.
+### Recall
 
-### Что происходит с OneDrive
+> [!CAUTION]
+> **Windows безвозвратно удалит имеющиеся снимки Recall.** Чтобы сохранить их, исключи эту группу и приостанови запись через [настройки Recall](https://support.microsoft.com/en-us/windows/privacy/privacy-and-control-over-your-recall-experience).
+>
+> Для применения нужно отдельно указать `-Groups Recall -AllowRecallSnapshotDeletion`. Скрипт задаёт политику `DisableAIDataAnalysis=1` для текущего пользователя на Windows 11 24H2 от сборки 26100.3915 в редакции Pro и выше. Компонент Recall остаётся установленным. Обычный откат вернёт только политику.
 
-`OneDrive` — отдельное действие за пределами этих 22 настроек. Скрипт использует штатный установщик Windows с проверенной подписью для удаления ненастроенного клиента текущего пользователя.
+## Проверка результата
 
-При признаках подключённой учётной записи, файлов OneDrive, перенаправления пользовательских папок или установки для всех пользователей скрипт пропускает удаление. Если однозначно определить состояние клиента не удалось, он тоже остаётся. Скрипт не чистит вручную папки и остатки установки.
+Прочитай предупреждения, сохрани работу, выйди из учётной записи и войди снова. Проверь «Пуск», Win+E, панель задач и **Параметры → Приложения → Установленные приложения**. Повтори `Preview` с теми же группами. Windows может проигнорировать настройку или сбросить её после обновления. Защищённые параметры пропускаются. Ускорение системы не гарантируется.
 
-Такой подход иногда оставит и неиспользуемый клиент. Если на этом ПК уже была синхронизация, лучше исключить группу OneDrive и сначала проверить локальные и облачные файлы.
+## Откат
 
-Установщик запускается в конце через `OneDriveSetup.exe /uninstall`. При ошибке ранее применённые настройки остаются в силе. Сначала проверь `-Mode Undo -WhatIf`. Для переустановки может потребоваться интернет. Если системный установщик недоступен, верни [клиент с сайта Microsoft](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive) и повтори откат.
-
-## Как проверить результат
-
-1. Прочитай предупреждения в выводе `Apply`. Скрипт проверяет записанные значения, но Windows может игнорировать их или сбросить после обновления.
-2. Сохрани работу, выйди из учётной записи и войди снова. Проверь «Пуск», открытие Проводника по Win+E и его левую панель. Если выбрал `OneDrive`, проверь список установленных приложений.
-3. Повтори `Preview` с теми же группами. Посмотри, какие изменения всё ещё предлагаются.
-
-## Как отменить изменения
-
-`Undo` отменяет **все активные наборы** на том же компьютере и в том же профиле. Указать отдельные группы для отката нельзя. Сначала проверь план без записи.
+Используй ту же учётную запись на том же ПК. Сначала проверь план через `-WhatIf`, затем второй командой отмени **все изменения скрипта в этом профиле**. При сбое установщика предыдущие изменения могут сохраниться. Перед повторной попыткой проверь план отката.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -WhatIf
 ```
 
-Для отката выполни команду ниже. Затем выйди из учётной записи и войди снова.
-
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo
 ```
 
-- **Реестр.** Скрипт возвращает прежние значения и удаляет те, которых до запуска не было. Пустые разделы могут остаться. Если ты позже изменил значение на другое, скрипт его сохранит. Если другая программа записала то же значение, отличить её запись невозможно.
-- **OneDrive.** Если скрипт удалил клиент и его по-прежнему нет, `Undo` попытается установить его заново через `/silent`. Прежнюю версию, учётную запись и файлы откат не восстанавливает.
-- **Журналы.** Хранятся в `%LOCALAPPDATA%\WindowsSetup\Backups` и содержат идентификаторы компьютера и пользователя. Не публикуй, не удаляй и не переименовывай их, пока нужен откат. Если настройка прервалась, начни с `-Mode Undo -WhatIf`. При ошибке сохрани журналы, устрани причину и повтори откат.
+**Для Device** используй отдельное окно с повышенными правами под той же учётной записью администратора. У этой группы свой журнал.
 
-## Автоматические тесты
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Groups Device -WhatIf
+```
 
-Для запуска тестов выбери команду под свою версию PowerShell.
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Groups Device
+```
+
+| Что | Возможности отката |
+| --- | --- |
+| Реестр | Возвращает исходные значения и удаляет добавленные. Более поздние изменения, отличающиеся от записанных скриптом, сохраняет. Пустые разделы могут остаться. |
+| Приложения Store | Сначала пробует повторную локальную регистрацию, затем WinGet с источником `msstore`. Возможны запросы согласия с условиями Store. Может понадобиться интернет. Доступность приложений и версии могут измениться. |
+| OneDrive | Если удалённый скриптом клиент по-прежнему отсутствует, запускает `OneDriveSetup.exe /silent`. Если установщик недоступен, верни [клиент с сайта Microsoft](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive) и повтори откат. |
+| Данные | **Файлы, настройки приложений, проекты, сохранения игр, снимки Recall, вход в аккаунт и выбор папок синхронизации не восстанавливаются.** |
+
+Сохрани журналы профиля в `%LOCALAPPDATA%\WindowsSetup\Backups` и журнал политик в `%ProgramFiles%\NoThanks365\Device`. Не публикуй журналы, в них есть идентификаторы компьютера и пользователя. После прерывания проверь план отката. При ошибке сохрани журналы, устрани причину и повтори откат. Выйди из учётной записи и войди снова для проверки.
+
+## Проверки на симуляции
+
+Выбери команду под свою версию PowerShell. Тесты имитируют реестр, приложения Store и OneDrive. Применение и откат на реальной Windows 11 пока не проверены. Для первого запуска лучше использовать временную виртуальную машину.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-WindowsSetup.ps1
 pwsh -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-WindowsSetup.ps1
 ```
 
-Тесты имитируют реестр и клиент OneDrive в памяти и используют временную папку для журналов. Они не подтверждают, что на конкретной сборке Windows изменится интерфейс или сработает установщик OneDrive.
-
 ## Источники
 
-- Microsoft OneDrive — [вид установки](https://learn.microsoft.com/en-us/sharepoint/per-machine-installation), [параметры установки](https://learn.microsoft.com/en-us/sharepoint/deploy-on-windows), [удаление](https://support.microsoft.com/en-us/onedrive/turn-off-disable-or-uninstall-onedrive) и [переустановка](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive)
-
-- [Microsoft — политика скрытия раздела «Рекомендуем» и поддерживаемые редакции](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection)
-- [WinUtil — каталог настроек](https://github.com/ChrisTitusTech/winutil/blob/26.12.13/config/tweaks.json)
-- [Win11Debloat — параметры предложений Windows](https://github.com/Raphire/Win11Debloat/blob/3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3/Regfiles/Disable_Windows_Suggestions.reg)
-- [Sophia Script — пользовательские настройки](https://github.com/farag2/Sophia-Script-for-Windows/blob/e5f22e74d102d3653c27351e166dbadafc5e73a5/src/Sophia_Script_for_Windows_11/Module/Sophia.psm1)
+- [Пуск](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection) · [Виджеты](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests) · [Веб-поиск](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults) · [История поиска в Проводнике](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#disablesearchboxsuggestions)
+- [Диагностика](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry) · [Конфиденциальность и действия](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy) · [Удаление снимков Recall](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableaidataanalysis)
+- [Remove-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/remove-appxpackage) · [Add-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/add-appxpackage) · [Установка через WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/install)
+- [Тип установки OneDrive](https://learn.microsoft.com/en-us/sharepoint/per-machine-installation) · [Параметры установки](https://learn.microsoft.com/en-us/sharepoint/deploy-on-windows) · [Удаление](https://support.microsoft.com/en-us/onedrive/turn-off-disable-or-uninstall-onedrive) · [Переустановка](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive)
+- [WinUtil](https://github.com/ChrisTitusTech/winutil/blob/26.12.13/config/tweaks.json) · [Win11Debloat](https://github.com/Raphire/Win11Debloat/blob/3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3/Regfiles/Disable_Windows_Suggestions.reg) · [Sophia Script](https://github.com/farag2/Sophia-Script-for-Windows/blob/e5f22e74d102d3653c27351e166dbadafc5e73a5/src/Sophia_Script_for_Windows_11/Module/Sophia.psm1)
