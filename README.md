@@ -14,10 +14,20 @@ Pick what to hide, turn off or remove from Windows 11. You get to review the pla
 
 Use your usual Windows account. Personal settings require no administrator rights or commands. The app uses Windows PowerShell 5.1, included with Windows 11.
 
-<details>
-<summary>Windows blocked the downloaded files</summary>
+> [!TIP]
+> **“The file is not digitally signed”?** Windows may mark files extracted from a browser download as coming from the internet. Check the source and code, then expand the steps below. You can use the copy you already downloaded.
 
-Check that the ZIP came from this repository and review the code. If Windows marked the files as downloaded and `RemoteSigned` blocked them, right-click the original ZIP → **Properties → Unblock → Apply**, then extract it again to a fresh folder. If your organization manages script execution, follow its policy.
+<details>
+<summary>How to start the app if RemoteSigned blocks it</summary>
+
+The scripts in this version are unsigned. If you downloaded the ZIP from the [official repository](https://github.com/dimonbaly/NoThanks365), reviewed the code and trust it, you can unblock just the files needed to start the app.
+
+1. Open the folder containing `Start.cmd`. In File Explorer, enable **View → Show → File name extensions**.
+2. Right-click **`NoThanks365.ps1`** and choose **Properties → General → Unblock → Apply → OK**.
+3. Repeat for **`WindowsSetup.ps1`**. If a file has no Unblock option, continue to the next step.
+4. Double-click **`Start.cmd`** again. To run diagnostics without opening the window, run `.\Start.cmd --check` from PowerShell in this folder.
+
+Both files may have the download mark even if the error names only the first one. NoThanks365 never removes it automatically. If your organization restricts scripts, a signature is required (`AllSigned`), scripts are disabled (`Restricted`) or signature verification fails, stop and contact your administrator. Keep PowerShell protections enabled.
 
 </details>
 
@@ -260,6 +270,12 @@ On Windows, run the separate UI test to exercise buttons and checkboxes with sim
 
 ```powershell
 powershell.exe -STA -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-NoThanks365.ps1
+```
+
+To test startup from an extracted ZIP, use a local checkout on NTFS without enforced Group Policy. The test marks temporary files as internet downloads and calls `Start.cmd --check`. It leaves Windows settings and the original files unchanged.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-Launcher.ps1
 ```
 
 </details>

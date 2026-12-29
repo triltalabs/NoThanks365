@@ -1,0 +1,20 @@
+{
+  "ru": {
+    "missing": "Распакуйте архив целиком. В папке не хватает файлов —",
+    "policy": "Запуск неподписанных скриптов запрещён. Разблокировка файла не поможет. Обратитесь к администратору. Политика —",
+    "invalid": "Не удалось подтвердить подпись. Не запускайте файл. Проверьте источник и подпись —",
+    "restricted": "Файл отмечен как полученный из зоны ограниченных сайтов. Не запускайте его. Проверьте источник —",
+    "managed": "Запуск скриптов регулируется групповой политикой. Обратитесь к администратору.",
+    "blocked": "Windows пометила эти неподписанные скрипты как скачанные из интернета (RemoteSigned) —",
+    "help": "\n1. Проверьте источник архива (github.com/dimonbaly/NoThanks365) и код.\n2. Если доверяете коду, для каждого файла из списка откройте в Проводнике\n   Свойства → Общие → Разблокировать → Применить → ОК.\n3. Снова откройте Start.cmd. Переустанавливать программу не нужно.\n\nЕсли запуск ограничен организацией, обратитесь к администратору.\nПодробнее в README.ru.md. Программа ничего не изменила."
+  },
+  "en": {
+    "missing": "Extract the complete ZIP. Missing files —",
+    "policy": "This policy blocks unsigned scripts. Unblocking the file will not help. Contact your administrator. Policy —",
+    "invalid": "Signature verification failed. Do not run this file. Check its source and signature —",
+    "restricted": "This file came from the Restricted sites zone. Do not run it. Check its source —",
+    "managed": "Group Policy controls script execution. Contact your administrator.",
+    "blocked": "Windows marked these unsigned scripts as internet downloads (RemoteSigned) —",
+    "help": "\n1. Check the ZIP source (github.com/dimonbaly/NoThanks365) and review the code.\n2. If you trust it, right-click each file listed above in File Explorer.\n   Choose Properties → General → Unblock → Apply → OK.\n3. Open Start.cmd again. No need to reinstall.\n\nIf your organization restricts scripts, contact your administrator.\nSee README.md for details. Nothing has been changed."
+  }
+}
