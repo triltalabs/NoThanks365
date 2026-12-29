@@ -28,11 +28,17 @@ if ($MyInvocation.InvocationName -eq '.') {
             if ($Items -contains 'AdsId') { Write-Warning 'Simulated warning' }
             # One selected setting and OneDrive deliberately fail eligibility checks.
             [pscustomobject]@{ PlanItems = [string[]]@($Items | Where-Object { $_ -notin 'Home','OneDrive' }); PlanState = 'mock-state' }
+        } elseif ($Mode -eq 'History') {
+            if ($Items -or -not $PassThru) { throw 'Unexpected history options' }
+            $available = if ('Device' -in $Groups) { 'WidgetBoard','ActivityUpload' }
+                else { 'Home','Gallery','ThisPC','Extensions','Settings353694','Settings353698','9WZDNCRFHVFW','OneDrive','ArchiveEmpty' }
+            [pscustomobject]@{ PlanItems = [string[]]$available }
         } elseif ($Mode -eq 'Undo') {
-            if ($Language -eq 'en' -and -not $SettingsOnly) { throw 'Mock Store unavailable' }
-            if ($SettingsOnly) { Write-Host 'Settings only recovery' }
-            if ($PassThru -and $WhatIfPreference) { [pscustomobject]@{ PlanItems = @('Extensions','Journal:test') } }
-            elseif (($ExpectedPlan -join ',') -ne 'Extensions,Journal:test') { throw 'Missing Undo approval' }
+            if (-not $Items) { throw 'Unexpected full undo' }
+            if ($Language -eq 'en' -and '9WZDNCRFHVFW' -in $Items) { throw 'Mock Store unavailable' }
+            $plan = @($Items | Where-Object { $_ -notin 'ArchiveEmpty','Home' }) + @("Journal:$($Items -join ',')")
+            if ($PassThru -and $WhatIfPreference) { [pscustomobject]@{ PlanItems = $plan } }
+            elseif (($ExpectedPlan -join ',') -ne ($plan -join ',')) { throw 'Missing Undo approval' }
         } elseif ($Mode -eq 'Apply') {
             if ($ExpectedState -cne 'mock-state') { throw 'Missing plan state' }
             if ($Items -contains 'Home' -or $Items -contains 'OneDrive') { throw 'Unapproved action' }
@@ -146,6 +152,10 @@ try {
     Invoke-Click $ui.Back
     $ui.IsAdmin = $true
     Invoke-WorkerButton $ui.Undo
+    Assert-View ($ui.UndoBoxes.Count -eq 2 -and -not $ui.UndoReview.IsEnabled -and -not $ui.UndoBoxes.Home) 'device history starts clear'
+    Invoke-Click $ui.UndoBoxes.WidgetBoard
+    Invoke-WorkerButton $ui.UndoReview
+    Assert-View ($ui.FullLog -match 'Device / WidgetBoard' -and $ui.Log.Text -match 'Панель виджетов') 'selected device policy'
     Invoke-WorkerButton $ui.Submit
     Assert-View ($ui.Log.Text -match 'Undo / ru / Device' -and $ui.ResultTitle.Text -eq 'Операция завершена') 'machine undo token'
     Invoke-Click $ui.Back
@@ -162,16 +172,60 @@ try {
     Assert-View ($ui.Plan.Count -eq 0 -and $ui.Submit.Visibility -eq 'Collapsed') 'no changes possible'
     Invoke-Click $ui.Back
     Invoke-WorkerButton $ui.Undo
-    Invoke-WorkerButton $ui.Submit
-    Assert-View ($ui.Log.Text -match 'Undo / ru /' -and $ui.Log.Text -notmatch 'Device' -and $ui.ResultTitle.Text -eq 'Операция завершена') 'profile undo independent of checkboxes'
+    Assert-View ($ui.UndoPanel.Visibility -eq 'Visible' -and -not $ui.UndoReview.IsEnabled -and $ui.UndoBoxes.Count -eq 8) 'history groups only recorded IDs'
+    Assert-View ($ui.Checked.OneDrive -and -not $ui.UndoBoxes.OneDrive.IsChecked) 'app removal does not preselect restore'
+    $ui.UndoSearch.Text = 'Галерея'
+    Assert-View ($ui.UndoBoxes.Count -eq 1 -and $ui.UndoBoxes.Gallery) 'find gallery by Russian name'
+    Invoke-Click $ui.UndoBoxes.Gallery
+    Invoke-Click $ui.UndoReset
+    Assert-View ($ui.UndoBoxes.Gallery.IsChecked -and -not $ui.UndoBoxes.Home.IsChecked -and $ui.UndoTotal.Text -match '1 из 8') 'Gallery independently selected'
+    Invoke-WorkerButton $ui.UndoReview
+    Assert-View ($ui.Log.Text -match 'Галерея' -and $ui.Log.Text -notmatch 'Главная|OneDrive|Journal:' -and $ui.FullLog -match '/ Gallery$') 'review only Gallery'
     Invoke-Click $ui.Back
-    Invoke-Click $ui.EN
-    Invoke-WorkerButton $ui.Undo
-    Assert-View ($ui.Log.Text -match 'Mock Store unavailable' -and $ui.UndoSettings.Visibility -eq 'Visible' -and $ui.Submit.Visibility -eq 'Collapsed') 'failed Store review offers settings recovery'
-    Invoke-WorkerButton $ui.UndoSettings
-    Assert-View ($ui.Log.Text -match 'Settings only recovery' -and $ui.ResultHint.Text -match 'Apps and OneDrive') 'settings only recovery preview'
+    Assert-View ($ui.UndoPanel.Visibility -eq 'Visible' -and $ui.UndoBoxes.Gallery.IsChecked -and -not $ui.Plan.Count) 'back preserves switches only'
+    Invoke-WorkerButton $ui.UndoReview
     Invoke-WorkerButton $ui.Submit
-    Assert-View ($ui.Log.Text -match 'Settings only recovery' -and $ui.ResultTitle.Text -eq 'Finished') 'settings only recovery confirmed'
+    Assert-View ($ui.Log.Text -match 'Undo / ru /  / Gallery$' -and $ui.ResultTitle.Text -eq 'Операция завершена') 'only approved Gallery restored'
+    Invoke-Click $ui.Back
+    Assert-View ($ui.Editor.Visibility -eq 'Visible' -and $ui.Boxes.OneDrive.IsChecked) 'return to intact editor after undo'
+    Invoke-WorkerButton $ui.Undo
+    Assert-View (-not $ui.UndoBoxes.Gallery.IsChecked) 'new history starts with no persisted consent'
+    Invoke-Click $ui.UndoAll
+    $ui.UndoSearch.Text = 'OneDrive'
+    Assert-View ($ui.UndoNote.Text -match '7' -and $ui.UndoBoxes.Count -eq 1) 'hidden selections called out'
+    Invoke-Click $ui.UndoClear
+    Assert-View (-not $ui.UndoReview.IsEnabled) 'clear all clears hidden items'
+    Invoke-Click $ui.UndoAll
+    Invoke-Click $ui.EN
+    Invoke-Click $ui.UndoReset
+    Assert-View ($ui.UndoTotal.Text -match '1 of 8' -and $ui.UndoBoxes.OneDrive.IsChecked) 'select matches and switch language'
+    Invoke-Click $ui.UndoBoxes.'9WZDNCRFHVFW'
+    Invoke-WorkerButton $ui.UndoReview
+    Assert-View ($ui.Log.Text -match 'Mock Store unavailable' -and $ui.Submit.Visibility -eq 'Collapsed') 'failed Store review blocks changes'
+    Invoke-Click $ui.Back
+    Invoke-Click $ui.UndoClear
+    Invoke-Click $ui.UndoBoxes.Settings338393
+    Invoke-Click $ui.UndoBoxes.Home
+    Invoke-Click $ui.UndoBoxes.ArchiveEmpty
+    Invoke-WorkerButton $ui.UndoReview
+    Assert-View ($ui.Log.Text -match 'CLOSE RECORDS ONLY' -and $ui.FullLog -match 'Settings353694 Settings353698' -and $ui.FullLog -notmatch 'Settings338393|OneDrive') 'only recorded subset of grouped settings'
+    Invoke-WorkerButton $ui.Submit
+    Assert-View ($ui.Log.Text -match 'ArchiveEmpty' -and $ui.ResultTitle.Text -eq 'Finished') 'settings recovery independent of unavailable app'
+    Invoke-Click $ui.Back
+    Invoke-WorkerButton $ui.Undo
+    Invoke-Click $ui.UndoBoxes.Home
+    Invoke-WorkerButton $ui.UndoReview
+    Assert-View ($ui.Plan.Count -eq 1 -and $ui.Log.Text -match 'CLOSE RECORDS ONLY' -and $ui.Submit.IsEnabled) 'archive-only plan can be reviewed'
+    Invoke-Click $ui.Back
+    Invoke-Click $ui.UndoExit
+    Assert-View ($ui.Editor.Visibility -eq 'Visible' -and -not $ui.Plan.Count) 'cancel without execution'
+    $ui.ActiveIds = @($ui.Rows | Where-Object Page -ne Device | ForEach-Object { $_.Ids })
+    $profileRows = @(Get-UndoRows)
+    Assert-View ($profileRows.Count -eq 44 -and @($profileRows | Where-Object { -not $_.Label }).Count -eq 0) 'all grouped profile actions have restore labels'
+    $ui.LoadingHistory = $ui.Reverting = $true
+    $ui.Executing = $false
+    Complete-ViewAction ([pscustomobject]@{ Messages=@(); Failed=$false; Plan=[pscustomobject]@{PlanItems=[string[]]@()} })
+    Assert-View ($ui.ResultTitle.Text -eq 'No saved changes' -and $ui.Submit.Visibility -eq 'Collapsed') 'empty history has no submit'
     # Build the isolated admin view without invoking UAC or starting a process.
     $ui.Window.Close()
     $DeviceOnly = $true
@@ -181,6 +235,8 @@ try {
     Assert-View ($ui.Boxes.WidgetBoard.IsChecked -and $ui.Boxes.ActivityPublish.IsChecked -and @(Get-SelectedOptions).Count -eq 2) 'admin choices retained'
     Invoke-Click $ui.RU
     Assert-View ($ui.Counts.Device.Text -eq '2' -and $ui.Profiles.Visibility -eq 'Collapsed' -and -not $ui.Worker) 'admin view waits for review'
+    $ui.ActiveIds = @($ui.Rows | Where-Object Page -eq Device | ForEach-Object { $_.Ids })
+    Assert-View (@(Get-UndoRows).Count -eq 5) 'device policy restore labels'
     Write-Output "PASS $script:passed GUI checks in PowerShell $($PSVersionTable.PSVersion). Simulated Windows actions only."
 } finally {
     $ui.Timer.Stop()

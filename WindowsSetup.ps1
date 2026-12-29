@@ -12,10 +12,14 @@
     .\WindowsSetup.ps1 -Mode Undo -WhatIf
 .EXAMPLE
     .\WindowsSetup.ps1 -Mode Undo -SettingsOnly -WhatIf
+.EXAMPLE
+    .\WindowsSetup.ps1 -Mode History
+.EXAMPLE
+    .\WindowsSetup.ps1 -Mode Undo -Items Gallery -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
 param(
-    [ValidateSet('Preview', 'List', 'Apply', 'Undo')]
+    [ValidateSet('Preview', 'List', 'Apply', 'Undo', 'History')]
     [string] $Mode = 'Preview',
     [string[]] $Groups,
     [string[]] $Items,
@@ -247,13 +251,14 @@ function Get-SetupPlan($items, $context, [switch]$CheckAccess) {
 
 # Publish an immutable journal before the first write. A power loss can leave
 # a .tmp file, which was never used to authorize changes.
-function Write-SetupRecord($path, $record) {
+function Write-SetupRecord($path, $record, $archive = $null) {
     $temp = [IO.Path]::Combine([IO.Path]::GetDirectoryName($path), [guid]::NewGuid().ToString('N') + '.tmp')
     $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $record -Depth 5))
     $stream = [IO.File]::Open($temp, 'CreateNew', 'Write', 'None')
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) }
     finally { $stream.Dispose() }
-    [IO.File]::Move($temp, $path)
+    if ($archive) { [IO.File]::Replace($temp, $path, $archive) }
+    else { [IO.File]::Move($temp, $path) }
 }
 
 function Save-SetupJournal($context, $changes) {
@@ -271,14 +276,25 @@ function Read-SetupJournals($context, $catalog) {
     $seen = @{}
     foreach ($path in [IO.Directory]::GetFiles($context.Folder, 'active-*.json')) {
         $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
-        if (($record.Version -isnot [int] -and $record.Version -isnot [long]) -or $record.Version -ne 1 -or
+        if (($record.Version -isnot [int] -and $record.Version -isnot [long]) -or $record.Version -notin 1,2 -or
             $record.Owner -isnot [string] -or $record.Owner -cne $context.Owner -or
             $record.Changes -isnot [array] -or $record.Changes.Count -eq 0 -or
             [IO.Path]::GetFileName($path) -notmatch '^active-[0-9a-f]{32}-(\d{1,3})\.json$') {
             throw (Get-Text "Несовместимая резервная копия или другой профиль Windows. Файл $path" "Incompatible backup or different Windows profile. Check $path")
         }
         $attemptedCount = [int]$Matches[1]
-        if ($attemptedCount -gt $record.Changes.Count) { throw (Get-Text "Неполная резервная копия $path" "Incomplete backup at $path") }
+        # V1 keeps the original plan. V2 contains only pending entries inside
+        # the attempted prefix. The original boundary in the filename stays put.
+        if ($record.Version -eq 2) {
+            if ($record.Interrupted -isnot [bool] -or $record.Changes.Count -ge $attemptedCount -or $attemptedCount -gt $catalog.Count) {
+                throw (Get-Text "Некорректный остаток журнала $path" "Invalid partial journal at $path")
+            }
+            $interrupted = $record.Interrupted
+            $attemptedCount = $record.Changes.Count
+        } else {
+            if ($attemptedCount -gt $record.Changes.Count) { throw (Get-Text "Неполная резервная копия $path" "Incomplete backup at $path") }
+            $interrupted = $attemptedCount -lt $record.Changes.Count
+        }
         foreach ($change in $record.Changes) {
             $id = $change.Id
             $before = $change.Before
@@ -295,11 +311,19 @@ function Read-SetupJournals($context, $catalog) {
         # A stopped process may have written only a prefix of its plan.
         $attempted = @()
         if ($attemptedCount) { $attempted = @($record.Changes[0..($attemptedCount - 1)]) }
-        [pscustomobject]@{ Path = $path; Changes = $attempted; Interrupted = $attemptedCount -lt $record.Changes.Count }
+        [pscustomobject]@{ Path = $path; Changes = $attempted; Interrupted = $interrupted }
     }
 }
 
-function Restore-SetupChanges($changes, $catalog, [switch]$Preview) {
+function Assert-UndoAction($approved, $id) {
+    # A previous step may take minutes. A record reviewed as archive-only
+    # must never turn into a new write or installation during that interval.
+    if ($approved -and $id -notin $approved) {
+        throw (Get-Text "Состояние $id изменилось. Повторите проверку отката." "The state of $id changed. Review Undo again.")
+    }
+}
+
+function Restore-SetupChanges($changes, $catalog, [switch]$Preview, [string[]]$Approved) {
     $errorsFound = 0
     $kept = 0
     for ($i = $changes.Count - 1; $i -ge 0; $i--) {
@@ -316,6 +340,7 @@ function Restore-SetupChanges($changes, $catalog, [switch]$Preview) {
             $to = if ($null -eq $change.Before) { (Get-Text 'удалить добавленное значение' 'remove the added value') } else { (Get-Text "вернуть $($change.Before)" "restore $($change.Before)") }
             Write-Host (Get-Text "[Откат] $($item.Id) — $to ($($item.Label))" "[Undo] $($item.Id) — $to ($($item.Label))")
             if ($Preview) { $item.Id; continue }
+            Assert-UndoAction $Approved $item.Id
             Write-Preference $item $change.Before
             if ((Read-Preference $item) -ne $change.Before) { throw (Get-Text 'Проверка отката не прошла.' 'Could not verify the restored value.') }
         } catch {
@@ -330,6 +355,18 @@ function Restore-SetupChanges($changes, $catalog, [switch]$Preview) {
 function Close-SetupJournal($path) {
     $name = [IO.Path]::GetFileName($path) -replace '^active-', 'closed-'
     [IO.File]::Move($path, [IO.Path]::Combine([IO.Path]::GetDirectoryName($path), $name))
+}
+
+function Complete-UndoJournal($context, $journal) {
+    if (-not $journal.Remaining.Count) { Close-SetupJournal $journal.Path; return }
+    # Atomically publish the pending entries and keep an archive of the full
+    # prior journal. An older client rejects v2 before attempting any writes.
+    $boundary = [IO.Path]::GetFileName($journal.Path).Split('-')[-1]
+    $archive = [IO.Path]::Combine($context.Folder, "closed-$([guid]::NewGuid().ToString('N'))-$boundary")
+    Write-SetupRecord $journal.Path ([ordered]@{
+        Version = 2; Owner = $context.Owner; CreatedUtc = [datetime]::UtcNow.ToString('o')
+        Interrupted = $journal.Interrupted; Changes = $journal.Remaining
+    }) $archive
 }
 
 function Set-SetupChanges($changes, $catalog, $context, [switch]$NonInteractive) {
@@ -528,7 +565,7 @@ function Remove-SetupOneDrive($context) {
     Write-Host (Get-Text 'Клиент OneDrive удалён. Для переустановки используйте «Откат».' 'OneDrive client removed. Use Undo to reinstall it.')
 }
 
-function Restore-SetupOneDrive($context, [switch]$Preview) {
+function Restore-SetupOneDrive($context, [switch]$Preview, [string[]]$Approved) {
     $path = Get-OneDriveRecord $context
     if (-not $path) { return }
     if (Test-OneDriveSetupBusy) { throw (Get-Text 'Дождитесь завершения OneDriveSetup и повторите откат.' 'Wait for OneDriveSetup to finish and retry Undo.') }
@@ -536,6 +573,7 @@ function Restore-SetupOneDrive($context, [switch]$Preview) {
     if ($state -eq 'Absent') {
         Write-Host (Get-Text '[OneDrive] Переустановить клиент для текущего пользователя. Вход и синхронизация не восстанавливаются.' '[OneDrive] Reinstall the current user client. Sign-in and sync settings are not restored.')
         if ($Preview) { return 'OneDrive' }
+        Assert-UndoAction $Approved 'OneDrive'
         Start-OneDriveChange -Restore
         if ((Get-OneDriveInstallation) -ne 'User') {
             throw (Get-Text 'Переустановка OneDrive не подтверждена. Повторите откат.' 'Could not verify OneDrive reinstallation. Retry Undo.')
@@ -713,8 +751,7 @@ function Install-UserApp($app, [switch]$NonInteractive) {
     Invoke-SetupWinGet $client $arguments
 }
 
-function Restore-SetupApps($context, [switch]$Preview, [switch]$NonInteractive) {
-    $paths = [IO.Directory]::GetFiles($context.Folder, 'store-*.json')
+function Restore-SetupApps($context, $paths, [switch]$Preview, [switch]$NonInteractive, [string[]]$Approved) {
     if (-not $paths.Count) { return }
     $catalog = @{}
     foreach ($app in Get-SetupApps) { $catalog["store-$($app.Product).json"] = $app }
@@ -733,6 +770,7 @@ function Restore-SetupApps($context, [switch]$Preview, [switch]$NonInteractive) 
             if (-not (Get-VerifiedApp $app)) {
                 Write-Host (Get-Text "[Откат] Переустановить $($app.Label). $url" "[Undo] Reinstall $($app.Label). $url")
                 if ($Preview) { $app.Product; continue }
+                Assert-UndoAction $Approved $app.Product
                 Install-UserApp $app -NonInteractive:$NonInteractive
                 if (-not (Get-VerifiedApp $app)) { throw (Get-Text 'Переустановка не подтверждена.' 'Reinstallation could not be verified.') }
             }
@@ -747,34 +785,78 @@ function Restore-SetupApps($context, [switch]$Preview, [switch]$NonInteractive) 
     if ($failed) { throw (Get-Text "Не восстановлено приложений — $failed. Сохранены журналы. Повторите Undo." "Could not restore $failed apps. Journals retained. Retry Undo.") }
 }
 
-function Restore-SetupSoftware($context, [switch]$Preview, [switch]$NonInteractive) {
+function Restore-SetupBatches($context, $scope, $catalog, [switch]$Preview, [switch]$NonInteractive, [string[]]$Approved) {
     $failure = $null
-    try { Restore-SetupApps $context -Preview:$Preview -NonInteractive:$NonInteractive }
-    catch { $failure = $_; Write-Warning "$_" }
-    Restore-SetupOneDrive $context -Preview:$Preview
-    if ($failure) { throw $failure }
-}
-
-function Restore-SetupBatches($context, $journals, $catalog, $registryOnly, [switch]$Preview, [switch]$NonInteractive) {
-    $failure = $null
-    foreach ($journal in $journals) {
+    foreach ($journal in $scope.Journals) {
         try {
-            Restore-SetupChanges $journal.Changes $catalog -Preview:$Preview
-            if (-not $Preview) { Close-SetupJournal $journal.Path }
+            Restore-SetupChanges $journal.Changes $catalog -Preview:$Preview -Approved $Approved
+            if (-not $Preview) { Complete-UndoJournal $context $journal }
         } catch { $failure = $_; Write-Warning "$_" }
     }
-    if (-not $registryOnly) { Restore-SetupSoftware $context -Preview:$Preview -NonInteractive:$NonInteractive }
+    if ($scope.Store.Count) {
+        try { Restore-SetupApps $context $scope.Store -Preview:$Preview -NonInteractive:$NonInteractive -Approved $Approved }
+        catch { $failure = $_; Write-Warning "$_" }
+    }
+    if ($scope.OneDrive.Count) { Restore-SetupOneDrive $context -Preview:$Preview -Approved $Approved }
     if ($failure) { throw $failure }
 }
 
-# Bind an Undo confirmation to the active journals, even if a different batch
-# later targets the same IDs. Archiving an already restored journal is work too.
-function Get-UndoJournalToken($context, $registryOnly) {
-    $files = @([IO.Directory]::GetFiles($context.Folder, 'active-*.json'))
-    if (-not $registryOnly) {
-        $files += [IO.Directory]::GetFiles($context.Folder, 'store-*.json')
-        $files += [IO.Directory]::GetFiles($context.Folder, 'onedrive-*.json')
+# History describes pending records, not live system state. For software, the
+# filename identifies a candidate. Validate its contents only for the chosen Undo.
+function Get-UndoScope($context, $catalog, $registryOnly, $ids) {
+    $keys = @()
+    $journals = @()
+    $storePaths = @()
+    $drivePaths = @()
+    if (-not $ids -or 'ArchiveEmpty' -in $ids -or @($ids | Where-Object { $catalog.ContainsKey($_) }).Count) {
+        foreach ($journal in Read-SetupJournals $context $catalog) {
+            $chosen = @($journal.Changes | Where-Object { -not $ids -or $_.Id -in $ids })
+            if (-not $journal.Changes.Count) {
+                if ($ids -and 'ArchiveEmpty' -notin $ids) { continue }
+                $keys += 'ArchiveEmpty'
+            } elseif (-not $chosen.Count) { continue }
+            else { $keys += $chosen.Id }
+            $journals += [pscustomobject]@{
+                Path = $journal.Path; Changes = $chosen; Interrupted = $journal.Interrupted
+                Remaining = @($journal.Changes | Where-Object { $ids -and $_.Id -notin $ids })
+            }
+        }
     }
+    if (-not $registryOnly) {
+        $products = (Get-SetupApps).Product
+        if (-not $ids -or @($ids | Where-Object { $_ -in $products }).Count) {
+            foreach ($path in [IO.Directory]::GetFiles($context.Folder, 'store-*.json')) {
+                $product = [IO.Path]::GetFileNameWithoutExtension($path).Substring(6).ToUpperInvariant()
+                if ($ids -and $product -notin $ids) { continue }
+                if ($product -in $products) { $keys += $product }
+                $storePaths += $path
+            }
+        }
+        if (-not $ids -or 'OneDrive' -in $ids) {
+            $drivePaths = @([IO.Directory]::GetFiles($context.Folder, 'onedrive-*.json'))
+            if ($drivePaths.Count) { $keys += 'OneDrive' }
+        }
+    }
+    foreach ($id in $ids) {
+        if ($id -notin $keys) {
+            throw (Get-Text "Нет активной записи для -Items «$id». Обновите список отката." "No active record for -Items '$id'. Refresh the recovery list.")
+        }
+    }
+    $keys = @($keys | Sort-Object -Unique)
+    [pscustomobject]@{
+        Journals = $journals; Store = $storePaths; OneDrive = $drivePaths; Keys = $keys
+        Selection = "RegistryOnly=$registryOnly;Filtered=$([bool]$ids);Items=$($keys -join ',')"
+    }
+}
+
+# Bind confirmation to the exact selection, including records that only need
+# archiving, and to the complete contents of every file that will be updated.
+function Get-UndoJournalToken($scope) {
+    $files = @(
+        foreach ($journal in $scope.Journals) { $journal.Path }
+        $scope.Store
+        $scope.OneDrive
+    )
     if (-not $files.Count) { return }
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
@@ -782,16 +864,15 @@ function Get-UndoJournalToken($context, $registryOnly) {
             $digest = $hash.ComputeHash([IO.File]::ReadAllBytes($path))
             [IO.Path]::GetFileName($path) + '=' + [Convert]::ToBase64String($digest)
         }
-        $bytes = [Text.Encoding]::UTF8.GetBytes("RegistryOnly=$registryOnly`n" + ($entries -join "`n"))
+        $bytes = [Text.Encoding]::UTF8.GetBytes("$($scope.Selection)`n" + ($entries -join "`n"))
         return 'Journal:' + [Convert]::ToBase64String($hash.ComputeHash($bytes))
     } finally { $hash.Dispose() }
 }
 
-function Get-UndoPlan($context, $catalog, $registryOnly) {
-    $token = Get-UndoJournalToken $context $registryOnly
-    $journals = @(Read-SetupJournals $context $catalog)
-    $actions = @(Restore-SetupBatches $context $journals $catalog $registryOnly -Preview)
-    if ($token -cne (Get-UndoJournalToken $context $registryOnly)) {
+function Get-UndoPlan($context, $catalog, $scope) {
+    $token = Get-UndoJournalToken $scope
+    $actions = @(Restore-SetupBatches $context $scope $catalog -Preview)
+    if ($token -cne (Get-UndoJournalToken $scope)) {
         throw (Get-Text 'Журналы изменились. Повторите просмотр отката.' 'Journals changed. Preview Undo again.')
     }
     if ($token) {
@@ -836,7 +917,7 @@ function Get-ApplyPlanState($context, $changes, $appPlan, $removeClient) {
 function Invoke-WindowsSetup {
     [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
     param(
-        [ValidateSet('Preview', 'List', 'Apply', 'Undo')]
+        [ValidateSet('Preview', 'List', 'Apply', 'Undo', 'History')]
         [string] $Mode = 'Preview',
         [string[]] $Groups,
         [string[]] $Items,
@@ -854,17 +935,18 @@ function Invoke-WindowsSetup {
     $filterItems = $PSBoundParameters.ContainsKey('Items')
     $checkUndo = $PSBoundParameters.ContainsKey('ExpectedPlan')
     $checkApply = $PSBoundParameters.ContainsKey('ExpectedState')
-    if ($SettingsOnly -and ($Mode -ne 'Undo' -or $PSBoundParameters.ContainsKey('Groups'))) {
-        throw (Get-Text '-SettingsOnly доступен только для Undo без -Groups.' 'Use -SettingsOnly only with Undo without -Groups.')
+    $recovery = $Mode -in 'Undo','History'
+    if ($SettingsOnly -and (-not $recovery -or $PSBoundParameters.ContainsKey('Groups'))) {
+        throw (Get-Text '-SettingsOnly доступен только для Undo или History без -Groups.' 'Use -SettingsOnly only with Undo or History without -Groups.')
     }
     if ($checkApply -and ($Mode -ne 'Apply' -or -not $filterItems -or [string]::IsNullOrWhiteSpace($ExpectedState))) {
         throw (Get-Text 'Передайте непустой -ExpectedState только для Apply с -Groups и -Items.' 'Use a non-empty -ExpectedState only with Apply, -Groups and -Items.')
     }
-    if ($filterItems -and (-not $PSBoundParameters.ContainsKey('Groups') -or $Mode -notin 'Preview','Apply')) {
-        throw (Get-Text '-Items требует явного выбора -Groups в Preview или Apply.' '-Items requires explicit -Groups in Preview or Apply.')
+    if ($filterItems -and $Mode -ne 'Undo' -and (-not $PSBoundParameters.ContainsKey('Groups') -or $Mode -notin 'Preview','Apply')) {
+        throw (Get-Text '-Items доступен для Undo либо для Preview и Apply с -Groups.' 'Use -Items for Undo or with explicit -Groups for Preview and Apply.')
     }
-    if ($PassThru -and $Mode -ne 'Preview' -and -not ($Mode -eq 'Undo' -and $WhatIfPreference)) {
-        throw (Get-Text '-PassThru доступен только для Preview и Undo -WhatIf.' 'Use -PassThru only with Preview or Undo -WhatIf.')
+    if ($PassThru -and $Mode -notin 'Preview','History' -and -not ($Mode -eq 'Undo' -and $WhatIfPreference)) {
+        throw (Get-Text '-PassThru доступен только для Preview, History и Undo -WhatIf.' 'Use -PassThru only with Preview, History or Undo -WhatIf.')
     }
     if ($checkUndo -and ($Mode -ne 'Undo' -or $WhatIfPreference -or -not $ExpectedPlan)) {
         throw (Get-Text 'Передайте непустой -ExpectedPlan только для выполнения Undo.' 'Only an actual Undo accepts a non-empty -ExpectedPlan.')
@@ -875,8 +957,8 @@ function Invoke-WindowsSetup {
     $appGroups = @($apps.Group | Select-Object -Unique)
     $device = $null -ne $Groups -and $Groups.Count -eq 1 -and $Groups[0] -eq 'Device'
     $registryOnly = $device -or $SettingsOnly
-    if ($PSBoundParameters.ContainsKey('Groups') -and ($Mode -eq 'List' -or ($Mode -eq 'Undo' -and -not $device))) {
-        throw (Get-Text 'Для Undo можно указать только -Groups Device или опустить -Groups.' 'Undo accepts only -Groups Device or no groups. List accepts no groups.')
+    if ($PSBoundParameters.ContainsKey('Groups') -and ($Mode -eq 'List' -or ($recovery -and -not $device))) {
+        throw (Get-Text 'Для Undo и History можно указать только -Groups Device или опустить -Groups.' 'Undo and History accept only -Groups Device or no groups. List accepts no groups.')
     }
     if ($Mode -eq 'List') {
         Write-Host "Default = $($defaults -join ',')"
@@ -904,11 +986,18 @@ function Invoke-WindowsSetup {
     $preferences = @($allPreferences | Where-Object { $_.Group -in $selected })
     $selectedApps = @($apps | Where-Object { $_.Group -in $selected })
     $includeOneDrive = 'OneDrive' -in $selected
+    $undoIDs = $null
     if ($filterItems) {
         $allowed = @(
-            foreach ($item in $preferences) { $item.Id }
-            foreach ($app in $selectedApps) { $app.Product }
-            if ($includeOneDrive) { 'OneDrive' }
+            if ($recovery) {
+                foreach ($item in $allPreferences) { if ($item.Machine -eq $device) { $item.Id } }
+                'ArchiveEmpty'
+                if (-not $registryOnly) { $apps.Product; 'OneDrive' }
+            } else {
+                foreach ($item in $preferences) { $item.Id }
+                foreach ($app in $selectedApps) { $app.Product }
+                if ($includeOneDrive) { 'OneDrive' }
+            }
         )
         if (-not $Items) { throw (Get-Text 'Пустой список -Items.' 'Empty -Items selection.') }
         $ids = @(foreach ($part in ($Items -split ',')) {
@@ -918,9 +1007,12 @@ function Invoke-WindowsSetup {
             }
             $id
         })
-        $preferences = @($preferences | Where-Object { $_.Id -in $ids })
-        $selectedApps = @($selectedApps | Where-Object { $_.Product -in $ids })
-        $includeOneDrive = $includeOneDrive -and 'OneDrive' -in $ids
+        if ($recovery) { $undoIDs = $ids }
+        else {
+            $preferences = @($preferences | Where-Object { $_.Id -in $ids })
+            $selectedApps = @($selectedApps | Where-Object { $_.Product -in $ids })
+            $includeOneDrive = $includeOneDrive -and 'OneDrive' -in $ids
+        }
     }
     if ($AllowRecallSnapshotDeletion -and 'Recall' -notin $selected) { throw '-AllowRecallSnapshotDeletion requires -Groups Recall' }
     if ('Recall' -in $selected) {
@@ -935,22 +1027,22 @@ function Invoke-WindowsSetup {
     if ($device) {
         $context = $context.PSObject.Copy()
         $context.Folder = Get-DeviceSetupFolder
-        if ($NonInteractive) {
+        if ($Mode -ne 'History' -and $NonInteractive) {
             Write-Host (Get-Text 'Политики компьютера затрагивают всех пользователей.' 'Device policies affect all users.')
-        } else {
+        } elseif ($Mode -ne 'History') {
             Write-Host (Get-Text 'Device — политики всего компьютера. Для отката — -Mode Undo -Groups Device.' 'Device affects all users. Undo with -Mode Undo -Groups Device.')
         }
         if ($Mode -in 'Apply','Undo' -and -not $WhatIfPreference -and -not (Test-SetupAdmin)) {
             throw (Get-Text 'Для Device нужен PowerShell от имени администратора.' 'Device requires an elevated PowerShell session.')
         }
-    } else {
+    } elseif ($Mode -ne 'History') {
         Write-Host (Get-Text "Windows 11 $($context.Edition), сборка $($context.Build). Только текущий пользователь." "Windows 11 $($context.Edition), build $($context.Build). Current user only.")
     }
     $catalog = @{}
     foreach ($item in $allPreferences) {
         if ($item.Machine -eq $device) { $catalog.Add($item.Id, $item) }
     }
-    if ($Mode -ne 'Undo') {
+    if (-not $recovery) {
         $changes = @(Get-SetupPlan $preferences $context -CheckAccess:($PassThru -or $checkApply))
         Write-Host (Get-Text "Параметров реестра к изменению — $($changes.Count)." "Planned registry changes — $($changes.Count).")
         $appPlan = @(Get-AppPlan $selectedApps $context)
@@ -996,16 +1088,28 @@ function Invoke-WindowsSetup {
         $stale = Get-Text 'План отката изменился. Повторите Undo -WhatIf.' 'The recovery plan changed. Repeat Undo -WhatIf.'
         if (-not [IO.Directory]::Exists($context.Folder)) {
             if ($checkUndo) { throw $stale }
-            Write-Host (Get-Text "Каталог резервных копий не найден или недоступен — $($context.Folder)" "Backup folder missing or inaccessible — $($context.Folder)")
+            if ($filterItems) { throw (Get-Text 'Нет активных журналов для -Items.' 'No active journals for -Items.') }
+            if (-not ($PassThru -and $Mode -eq 'History')) {
+                Write-Host (Get-Text "Каталог резервных копий не найден или недоступен — $($context.Folder)" "Backup folder missing or inaccessible — $($context.Folder)")
+            }
             if ($PassThru) { [pscustomobject]@{ PlanItems = [string[]]@() } }
             return
         }
+        if ($Mode -eq 'History') {
+            $scope = Get-UndoScope $context $catalog $registryOnly $null
+            if ($PassThru) { [pscustomobject]@{ PlanItems = [string[]]$scope.Keys } }
+            else { $scope.Keys }
+            return
+        }
         if ($WhatIfPreference) {
-            $undoPlan = @(Get-UndoPlan $context $catalog $registryOnly)
+            $scope = Get-UndoScope $context $catalog $registryOnly $undoIDs
+            $undoPlan = @(Get-UndoPlan $context $catalog $scope)
             if ($PassThru) { [pscustomobject]@{ PlanItems = [string[]]$undoPlan } }
             return
         }
-        $action = if ($registryOnly) {
+        $action = if ($filterItems) {
+            Get-Text "Откатить выбранное ($($undoIDs -join ', '))" "Undo selected items ($($undoIDs -join ', '))"
+        } elseif ($registryOnly) {
             Get-Text 'Откатить только настройки реестра' 'Restore registry settings only'
         } else {
             Get-Text 'Откатить выбранный набор и при необходимости переустановить приложения' 'Undo this scope and reinstall removed apps where needed'
@@ -1016,15 +1120,16 @@ function Invoke-WindowsSetup {
     # Serialize writers even across separate PowerShell sessions.
     $lock = [IO.File]::Open([IO.Path]::Combine($context.Folder, 'writer.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     try {
+        if ($recovery) { $scope = Get-UndoScope $context $catalog $registryOnly $undoIDs }
         if ($checkUndo) {
-            $currentPlan = @(Get-UndoPlan $context $catalog $registryOnly 6>$null)
+            $currentPlan = @(Get-UndoPlan $context $catalog $scope 6>$null)
             if ($ExpectedPlan.Count -ne $currentPlan.Count) { throw $stale }
             for ($i = 0; $i -lt $currentPlan.Count; $i++) {
                 if ($ExpectedPlan[$i] -cne $currentPlan[$i]) { throw $stale }
             }
         }
-        $journals = @(Read-SetupJournals $context $catalog)
         if ($Mode -eq 'Apply') {
+            $journals = @(Read-SetupJournals $context $catalog)
             Assert-SetupBatches $journals $changes
             # Confirmation can take time. Recheck the approved batch under the
             # writer lock before the first change, then retain per-write checks.
@@ -1065,7 +1170,7 @@ function Invoke-WindowsSetup {
             }
             if ($appError) { throw (Get-Text "Ошибка Store. Проверьте -Mode Undo -WhatIf. $appError" "Store error. Review -Mode Undo -WhatIf. $appError") }
         } else {
-            Restore-SetupBatches $context $journals $catalog $registryOnly -NonInteractive:$NonInteractive
+            Restore-SetupBatches $context $scope $catalog -NonInteractive:$NonInteractive -Approved $ExpectedPlan
             Write-Host (Get-Text "Откат завершён. Архив копий — $($context.Folder)" "Undo complete. Archived backups — $($context.Folder)")
         }
         Write-Host (Get-Text 'Выйдите из учётной записи и войдите снова. Проверьте результат в интерфейсе Windows.' 'Sign out and sign back in, then check the results in Windows.')

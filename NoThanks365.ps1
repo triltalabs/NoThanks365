@@ -255,7 +255,7 @@ function Set-ViewPage($page) {
         'Apps' { Get-Text 'Галочка означает удаление. Откат может вернуть программу, но её данные и сохранения могут быть потеряны.' 'Checked apps will be removed if eligible. Undo may reinstall apps, but local files and saves may be lost.' }
         default { '' }
     }
-    $ui.UndoHint.Text = if ($page -eq 'Device') { Get-Text 'Только политики компьютера' 'Device policies only' } else { Get-Text 'Все изменения профиля, включая Recall' 'All profile changes, including Recall' }
+    $ui.UndoHint.Text = if ($page -eq 'Device') { Get-Text 'Выбрать политики компьютера' 'Choose device policies' } else { Get-Text 'Вернуть одно или несколько изменений профиля' 'Restore one or more profile changes' }
     Update-OptionList
 }
 
@@ -291,6 +291,7 @@ function Set-ViewLanguage($code) {
         QuietSync = Get-Text 'Синхронизация' 'Sync'
         Device = Get-Text 'Политики Windows' 'Windows policies'
         Recall = Get-Text 'Снимки экрана' 'Screen snapshots'
+        Recovery = Get-Text 'Прерванные операции' 'Interrupted operations'
     }
     $ui.Subtitle.Text = Get-Text 'Настройка Windows 11' 'Windows 11 preferences'
     $ui.Help.Content = Get-Text 'Как пользоваться' 'How it works'
@@ -305,7 +306,7 @@ function Set-ViewLanguage($code) {
     $ui.UndoText.Text = Get-Text 'Откат' 'Undo'
     $ui.Review.Content = Get-Text 'Проверить   →' 'Review   →'
     $ui.Admin.Content = Get-Text 'От администратора' 'Open as admin'
-    $ui.UndoSettings.Content = Get-Text 'Проверить откат только настроек' 'Review settings-only undo'
+    $ui.UndoSettings.Content = Get-Text 'Загрузить только настройки' 'Load settings only'
     $ui.Back.Content = Get-Text '←   К выбору' '←   Back to options'
     [Windows.Automation.AutomationProperties]::SetName($ui.Undo, $ui.UndoText.Text)
     [Windows.Automation.AutomationProperties]::SetName($ui.Search, $ui.Placeholder.Text)
@@ -349,6 +350,144 @@ function Set-ViewLanguage($code) {
         [void]$ui.Sections.Children.Add($button)
     }
     Set-ViewPage $ui.Page
+    if ($ui.UndoPanel.Visibility -eq 'Visible') { Show-UndoPicker }
+}
+
+# Undo is a separate selection. Labels name the setting being restored,
+# without implying that flipping a switch immediately changes Windows.
+function Get-UndoRows {
+    $names = @{
+        ThisPC = Get-Text 'Начальная папка Проводника' 'File Explorer start folder'
+        Home = Get-Text '«Главная» в панели навигации' 'Home in the navigation pane'
+        Gallery = Get-Text '«Галерея» в панели навигации' 'Gallery in the navigation pane'
+        Section = Get-Text 'Раздел «Рекомендуем»' 'Recommended section'
+        Tips = Get-Text 'Советы и предложения приложений' 'Tips and app suggestions'
+        WidgetButton = Get-Text 'Кнопка виджетов на панели задач' 'Widgets button on the taskbar'
+        SearchSuggestions = Get-Text 'Веб-поиск в «Пуске» и история запросов Проводника' 'Start web search and File Explorer search history'
+        WebResults = Get-Text 'Результаты Bing в поиске' 'Bing search results'
+        Welcome = Get-Text 'Приветствие после обновлений' 'Welcome screen after updates'
+        Setup = Get-Text 'Напоминания о настройке устройства' 'Device setup reminders'
+        WindowsTips = Get-Text 'Советы и подсказки Windows' 'Windows tips and tutorials'
+        Settings338393 = Get-Text 'Предложения в «Параметрах» Windows' 'Suggestions in Windows Settings'
+        Share = Get-Text 'Реклама в меню «Поделиться»' 'Promotions in the Share dialog'
+        Suggested = Get-Text 'Уведомления с предложениями сервисов' 'Service suggestions'
+        SilentApps = Get-Text 'Автоустановка предлагаемых приложений' 'Automatic installation of suggested apps'
+        Highlights = Get-Text 'Тематические подборки в поиске' 'Search highlights'
+        LockTips = Get-Text 'Подсказки на экране блокировки' 'Lock screen tips'
+        AdsId = Get-Text 'Рекламный идентификатор' 'Advertising ID'
+        PersonalAds = Get-Text 'Персональные предложения по диагностическим данным' 'Tailored offers based on diagnostics'
+        InkSamples = Get-Text 'Отправка образцов ввода' 'Inking and typing samples'
+        Diagnostics = Get-Text 'Уровень диагностики Windows' 'Windows diagnostic data level'
+        NoSnapshots = Get-Text 'Разрешение на сохранение снимков Recall' 'Recall snapshot policy'
+        WidgetBoard = Get-Text 'Панель виджетов и лента' 'Widgets board and feed'
+        ActivityPublish = Get-Text 'Публикация действий пользователя' 'Publishing user activities'
+        ActivityUpload = Get-Text 'Загрузка истории действий в облако' 'Activity history uploads'
+        DeviceDiagnostics = Get-Text 'Уровень диагностики устройства' 'Device diagnostic data level'
+        WebPolicy = Get-Text 'Веб-результаты в поиске Windows' 'Web results in Windows Search'
+        RestartApps = Get-Text 'Повторное открытие приложений при входе' 'Reopening apps at sign-in'
+        Extensions = Get-Text 'Отображение расширений файлов' 'File name extensions'
+        EndTask = Get-Text 'Пункт «Завершить задачу» на панели задач' 'End task on the taskbar'
+        Sync = Get-Text 'Уведомления поставщиков синхронизации' 'Sync provider notifications'
+    }
+    foreach ($row in $ui.Rows) {
+        $ids = @($row.Ids | Where-Object { $_ -in $ui.ActiveIds })
+        if (-not $ids.Count) { continue }
+        if (($row.Page -eq 'Device') -ne ($ui.Page -eq 'Device')) { throw 'Unexpected recovery scope' }
+        $isApp = $row.Page -eq 'Apps'
+        $label = if ($isApp) { $row.Label } else { $names[$row.Id] }
+        if (-not $label) { throw "Missing restore label for $($row.Id)" }
+        [pscustomobject]@{ Id = $row.Id; Ids = $ids; Label = $label; Section = $row.Section; App = $isApp }
+    }
+    if ('ArchiveEmpty' -in $ui.ActiveIds) {
+        [pscustomobject]@{ Id = 'ArchiveEmpty'; Ids = @('ArchiveEmpty'); Section = 'Recovery'; App = $false
+            Label = Get-Text 'Закрыть пустой журнал прерванного запуска' 'Close an empty journal from an interrupted run' }
+    }
+}
+
+function Update-UndoTotals {
+    $n = @($ui.UndoRows | Where-Object { $ui.UndoChecked[$_.Id] }).Count
+    $total = $ui.UndoRows.Count
+    $ui.UndoTotal.Text = Get-Text "Выбрано для отката — $n из $total" "Selected for undo — $n of $total"
+    $ui.UndoClear.IsEnabled = $ui.UndoReview.IsEnabled = $n -gt 0
+    $ui.UndoAll.IsEnabled = @($ui.UndoBoxes.Keys | Where-Object { -not $ui.UndoChecked[$_] }).Count -gt 0
+    $hiddenCount = $n - @($ui.UndoBoxes.Keys | Where-Object { $ui.UndoChecked[$_] }).Count
+    $ui.UndoNote.Text = if ($hiddenCount) {
+        Get-Text "Поиск скрыл выбранные пункты ($hiddenCount). Они войдут в план." "Search hides $hiddenCount selected options. They are included in the plan."
+    } else {
+        Get-Text 'Остальные изменения сохранятся. Проверка ничего не меняет.' 'Other changes will stay in place. Review makes no changes.'
+    }
+}
+
+function Update-UndoList {
+    $ui.UndoList.Children.Clear()
+    $ui.UndoBoxes = @{}
+    $query = $ui.UndoSearch.Text.Trim()
+    $ui.UndoPlaceholder.Visibility = if ($query) { 'Collapsed' } else { 'Visible' }
+    $ui.UndoReset.Visibility = if ($query) { 'Visible' } else { 'Collapsed' }
+    $ui.UndoAll.Content = if ($query) { Get-Text 'Выбрать найденное' 'Select matches' } else { Get-Text 'Выбрать всё' 'Select all' }
+    foreach ($key in $ui.Headings.Keys) {
+        $heading = $ui.Headings[$key]
+        $entries = @($ui.UndoRows | Where-Object {
+            $_.Section -eq $key -and "$heading $($_.Label) $($_.Id)".IndexOf($query,[StringComparison]::CurrentCultureIgnoreCase) -ge 0
+        })
+        if (-not $entries.Count) { continue }
+        $title = New-ViewText $heading Caption
+        $title.FontSize = 14
+        $title.Margin = '2,13,0,6'
+        [void]$ui.UndoList.Children.Add($title)
+        $card = [Windows.Controls.Border]::new()
+        $card.CornerRadius = '10'
+        $card.Background = 'White'
+        $card.BorderBrush = '#DDE4EE'
+        $card.BorderThickness = '1'
+        $card.Padding = '3'
+        $body = [Windows.Controls.StackPanel]::new()
+        $card.Child = $body
+        foreach ($row in $entries) {
+            $toggle = [Windows.Controls.CheckBox]::new()
+            $toggle.Style = $ui.Window.FindResource('RestoreSwitch')
+            $toggle.Tag = $row.Id
+            $toggle.IsChecked = [bool]$ui.UndoChecked[$row.Id]
+            $label = if ($row.App) { Get-Text "Переустановить $($row.Label)" "Reinstall $($row.Label)" } else { $row.Label }
+            $toggle.Content = New-ViewText $label $null
+            [Windows.Automation.AutomationProperties]::SetName($toggle, (Get-Text "Откат — $label" "Undo — $label"))
+            $toggle.Add_Click({
+                param($sender, $eventArgs)
+                $ui.UndoChecked[$sender.Tag] = [bool]$sender.IsChecked
+                Update-UndoTotals
+            })
+            $ui.UndoBoxes[$row.Id] = $toggle
+            [void]$body.Children.Add($toggle)
+        }
+        [void]$ui.UndoList.Children.Add($card)
+    }
+    if (-not $ui.UndoBoxes.Count) {
+        [void]$ui.UndoList.Children.Add((New-ViewText (Get-Text 'Ничего не найдено. Измените запрос.' 'No matches. Try another search.') Description))
+    }
+    Update-UndoTotals
+    $ui.UndoScroll.ScrollToTop()
+}
+
+function Show-UndoPicker {
+    $ui.UndoRows = @(Get-UndoRows)
+    if (@($ui.UndoRows | ForEach-Object { $_.Ids }).Count -ne $ui.ActiveIds.Count) {
+        throw (Get-Text 'Некоторые записи неизвестны. Обновите программу.' 'Some entries are unknown. Update the app.')
+    }
+    $ui.UndoTitle.Text = Get-Text 'Выборочный откат' 'Selective undo'
+    $ui.UndoScope.Text = if ($ui.Page -eq 'Device') { $ui.Titles.Device } elseif ($ui.SettingsOnly) { $ui.Safe.Content } else { Get-Text 'Мой профиль' 'My profile' }
+    $ui.UndoIntro.Text = Get-Text 'Включите только то, что хотите вернуть к прежнему состоянию. Список составлен по сохранённым изменениям.' 'Switch on only what you want to restore. This list comes from your saved changes.'
+    $ui.UndoPlaceholder.Text = Get-Text 'Поиск по изменениям' 'Search saved changes'
+    $ui.UndoReset.ToolTip = $ui.ResetSearch.ToolTip
+    [Windows.Automation.AutomationProperties]::SetName($ui.UndoSearch,$ui.UndoPlaceholder.Text)
+    [Windows.Automation.AutomationProperties]::SetName($ui.UndoReset,$ui.UndoReset.ToolTip)
+    $ui.UndoClear.Content = $ui.Clear.Content
+    $ui.UndoReview.Content = $ui.Review.Content
+    $ui.UndoExit.Content = Get-Text '←   К настройкам' '←   Back to settings'
+    Update-UndoList
+    $ui.Plan = @()
+    $ui.ReviewPanel.Visibility = 'Collapsed'
+    $ui.UndoPanel.Visibility = 'Visible'
+    $ui.RU.IsEnabled = $ui.EN.IsEnabled = $ui.Help.IsEnabled = $true
 }
 
 # All commands are executed in a fresh runspace. Requests contain data only.
@@ -444,6 +583,38 @@ function Show-PlanLog([bool]$details) {
     $ui.Log.ScrollToHome()
 }
 
+function Get-UndoSummary($warnings) {
+    $restore = @()
+    $archive = @()
+    foreach ($row in $ui.Selected) {
+        $count = @($row.Ids | Where-Object { $_ -in $ui.Plan }).Count
+        if (-not $count) { $archive += $row.Label; continue }
+        $label = if ($row.App) { Get-Text "Переустановить $($row.Label)" "Reinstall $($row.Label)" } else { $row.Label }
+        if ($count -lt $row.Ids.Count) {
+            $label += Get-Text " ($count из $($row.Ids.Count) параметров)" " ($count of $($row.Ids.Count) values)"
+        }
+        $restore += $label
+    }
+    if ($restore.Count) {
+        Get-Text "ВОССТАНОВИТЬ ($($restore.Count))" "RESTORE ($($restore.Count))"
+        foreach ($label in $restore) { "•  $label" }
+        ''
+    }
+    if ($archive.Count) {
+        Get-Text 'ТОЛЬКО ЗАКРЫТЬ ЗАПИСИ В ЖУРНАЛЕ' 'CLOSE RECORDS ONLY'
+        Get-Text 'Текущие значения и установленные приложения сохранятся. Эти пункты исчезнут из списка отката.' 'Current settings and installed apps will be kept. These entries will leave the undo list.'
+        foreach ($label in $archive) { "•  $label" }
+        ''
+    }
+    if ($ui.Selected.App -contains $true) {
+        Get-Text 'Для переустановки может потребоваться интернет. Данные и настройки приложений не восстанавливаются.' 'Reinstallation may require internet access. App data and preferences cannot be restored.'
+    }
+    if ('NoSnapshots' -in $ui.UndoIds) {
+        Get-Text 'Вернётся только политика Recall. Удалённые снимки восстановить невозможно.' 'Only the Recall policy can be restored. Deleted snapshots cannot be recovered.'
+    }
+    foreach ($warning in $warnings) { "•  $warning" }
+}
+
 function Complete-ViewAction($result) {
     Set-ReviewControls $false
     $ui.FullLog = $result.Messages -join [Environment]::NewLine
@@ -456,7 +627,7 @@ function Complete-ViewAction($result) {
         } else {
             Get-Text 'Проверка ничего не изменила. Прочитайте сообщения ниже и вернитесь к выбору.' 'The check made no changes. Read the details below and go back to options.'
         }
-        if ($ui.Reverting -and -not $ui.SettingsOnly -and $ui.Page -ne 'Device') {
+        if ($ui.LoadingHistory -and -not $ui.SettingsOnly -and $ui.Page -ne 'Device') {
             $ui.UndoSettings.Visibility = 'Visible'
             $ui.ResultHint.Text += Get-Text ' Можно отдельно проверить возврат настроек без переустановки приложений.' ' You can review settings recovery separately without reinstalling apps.'
         }
@@ -469,6 +640,16 @@ function Complete-ViewAction($result) {
     }
     if ($null -eq $result.Plan) { throw (Get-Text 'Не удалось получить план. Обновите все файлы программы.' 'Missing plan. Update all files from the same package.') }
     $ui.Plan = @($result.Plan.PlanItems)
+    if ($ui.LoadingHistory) {
+        $ui.ActiveIds = $ui.Plan
+        $ui.Plan = @()
+        if ($ui.ActiveIds.Count) { Show-UndoPicker }
+        else {
+            $ui.ResultTitle.Text = Get-Text 'Нет сохранённых изменений' 'No saved changes'
+            $ui.ResultHint.Text = Get-Text 'Здесь появятся изменения, которые программа сохранила для отката.' 'Changes recorded by this app will appear here for recovery.'
+        }
+        return
+    }
     if (-not $ui.Reverting) {
         $ui.PlanState = $result.Plan.PlanState
         if (-not $ui.PlanState) { throw (Get-Text 'Обновите все файлы программы и повторите проверку.' 'Update all program files and review again.') }
@@ -493,14 +674,19 @@ function Complete-ViewAction($result) {
     $ui.Submit.Visibility = 'Visible'
     $ui.Submit.Content = if ($ui.Reverting) { Get-Text 'Откатить' 'Undo changes' } else { Get-Text 'Применить' 'Apply' }
     if ($ui.Reverting) {
+        $tokens = @($ui.Plan | Where-Object { $_ -like 'Journal:*' })
+        if ($tokens.Count -ne 1 -or @($ui.Plan | Where-Object { $_ -notin $tokens -and $_ -notin $ui.UndoIds }).Count) {
+            throw (Get-Text 'План отката не соответствует выбору. Откройте откат заново.' 'Undo plan does not match your selection. Reopen Undo.')
+        }
         $ui.ResultTitle.Text = Get-Text 'План отката' 'Undo plan'
         $ui.ResultHint.Text = if ($ui.Page -eq 'Device') {
-            Get-Text 'Будут возвращены политики этого компьютера. Проверьте записи ниже.' 'This will restore device policies. Review the entries below.'
-        } elseif ($ui.SettingsOnly) {
-            Get-Text 'Только настройки профиля, включая политику Recall. Приложения и OneDrive останутся без изменений. Позже повторите полный откат.' 'Profile settings including the Recall policy only. Apps and OneDrive will stay as they are. Retry the full Undo later.'
+            Get-Text 'Выбранные политики затронут всех пользователей компьютера. Остальные политики сохранятся.' 'The selected policies affect everyone on this computer. Other policies will stay as they are.'
         } else {
-            Get-Text 'Будут отменены все активные изменения профиля, независимо от галочек. Откат не возвращает файлы и снимки Recall.' 'All active changes to this profile will be undone, regardless of checkboxes. Files and Recall snapshots cannot be restored.'
+            Get-Text 'Проверьте выбранные пункты. Остальные изменения останутся в силе и будут доступны для отката позже.' 'Check your selection. Other changes will stay in place and can be undone later.'
         }
+        $ui.SummaryLog = (Get-UndoSummary $result.Warnings) -join [Environment]::NewLine
+        $ui.Details.Visibility = 'Visible'
+        Show-PlanLog $false
     } else {
         $ui.ResultTitle.Text = Get-Text 'План изменений' 'Review changes'
         $ui.ResultHint.Text = Get-Text 'Пока ничего не изменено. Проверьте действия и пропуски. Кнопка «К выбору» позволит изменить список.' 'Nothing has changed yet. Check the planned actions and skips. Use Back to options to edit your selection.'
@@ -529,25 +715,44 @@ function Show-ViewError($failure) {
     $ui.Log.Text = [string]$failure
 }
 
-function Start-ViewAction([switch]$Undo, [switch]$Execute, [switch]$SettingsOnly) {
+function Start-ViewAction([switch]$Undo, [switch]$Execute, [switch]$SettingsOnly, [switch]$History) {
     if ($ui.Working) { return }
     if (-not $Execute) {
-        $ui.Reverting = [bool]$Undo
-        $ui.SettingsOnly = [bool]$SettingsOnly
+        $ui.Reverting = $Undo -or $History
+        $ui.LoadingHistory = [bool]$History
         $ui.Plan = @()
         $ui.PlanState = $null
-        $ui.Selected = @(Get-SelectedOptions)
-        if (-not $Undo -and -not $ui.Selected.Count) { return }
+        if ($History) {
+            $ui.SettingsOnly = [bool]$SettingsOnly
+            $ui.UndoChecked = @{}
+            $ui.ActiveIds = $ui.UndoRows = $ui.UndoIds = @()
+            $ui.UndoSearch.Clear()
+        } elseif ($Undo) {
+            $ui.Selected = @($ui.UndoRows | Where-Object { $ui.UndoChecked[$_.Id] })
+            $ui.UndoIds = @($ui.Selected | ForEach-Object { $_.Ids })
+            if (-not $ui.UndoIds.Count) { return }
+        } else {
+            $ui.Selected = @(Get-SelectedOptions)
+            if (-not $ui.Selected.Count) { return }
+        }
     } elseif (-not $ui.Plan.Count -or -not $ui.Submit.IsEnabled -or $ui.Submit.Visibility -ne 'Visible') { return }
     if ($Execute -and $ui.Risk.Visibility -eq 'Visible' -and -not $ui.Consent.IsChecked) { return }
     $ui.Executing = [bool]$Execute
     $request = @{ Language = $script:Language; NonInteractive = $true; Confirm = $false }
     if ($ui.Reverting) {
-        $request.Mode = 'Undo'
         if ($ui.Page -eq 'Device') { $request.Groups = @('Device') }
         elseif ($ui.SettingsOnly) { $request.SettingsOnly = $true }
-        if ($Execute) { $request.ExpectedPlan = [string[]]$ui.Plan }
-        else { $request.WhatIf = $true; $request.PassThru = $true }
+        if ($History) {
+            $request.Mode = 'History'
+            $request.PassThru = $true
+        } else {
+            # Never send an unfiltered Undo from the UI, even for Select all.
+            if (-not $ui.UndoIds.Count) { return }
+            $request.Mode = 'Undo'
+            $request.Items = [string[]]$ui.UndoIds
+            if ($Execute) { $request.ExpectedPlan = [string[]]$ui.Plan }
+            else { $request.WhatIf = $true; $request.PassThru = $true }
+        }
     } else {
         $choices = [string[]]@($ui.Selected | ForEach-Object { $_.Ids })
         if ($Execute) {
@@ -570,9 +775,13 @@ function Start-ViewAction([switch]$Undo, [switch]$Execute, [switch]$SettingsOnly
         $request.Groups = [string[]]@($itemGroups | Select-Object -Unique)
     }
     $ui.Editor.Visibility = 'Collapsed'
+    $ui.UndoPanel.Visibility = 'Collapsed'
     $ui.ReviewPanel.Visibility = 'Visible'
+    $ui.Back.Content = if ($ui.Reverting -and ($History -or $Execute)) { Get-Text '←   К настройкам' '←   Back to settings' }
+        else { Get-Text '←   К выбору' '←   Back to options' }
     Set-ReviewControls $true
-    $ui.ResultTitle.Text = if (-not $Execute) { Get-Text 'Проверяем выбранные действия…' 'Checking selected actions…' }
+    $ui.ResultTitle.Text = if ($History) { Get-Text 'Читаем сохранённые изменения…' 'Reading saved changes…' }
+        elseif (-not $Execute) { Get-Text 'Проверяем выбранные действия…' 'Checking selected actions…' }
         elseif ($ui.Reverting) { Get-Text 'Выполняем откат…' 'Undoing changes…' }
         else { Get-Text 'Применяем изменения…' 'Applying changes…' }
     $ui.ResultHint.Text = Get-Text 'Не закрывайте программу до завершения.' 'Keep this window open until the operation finishes.'
@@ -625,13 +834,38 @@ function Initialize-View {
     $ui.RU.Add_Click({ Set-ViewLanguage 'ru' })
     $ui.EN.Add_Click({ Set-ViewLanguage 'en' })
     $ui.Review.Add_Click({ Start-ViewAction })
-    $ui.Undo.Add_Click({ Start-ViewAction -Undo })
-    $ui.UndoSettings.Add_Click({ Start-ViewAction -Undo -SettingsOnly })
+    $ui.Undo.Add_Click({ Start-ViewAction -History })
+    $ui.UndoSettings.Add_Click({ Start-ViewAction -History -SettingsOnly })
+    $ui.UndoSearch.Add_TextChanged({ Update-UndoList })
+    $ui.UndoReset.Add_Click({ $ui.UndoSearch.Clear(); [void]$ui.UndoSearch.Focus() })
+    $ui.UndoAll.Add_Click({
+        foreach ($id in $ui.UndoBoxes.Keys) {
+            $ui.UndoChecked[$id] = $true
+            $ui.UndoBoxes[$id].IsChecked = $true
+        }
+        Update-UndoTotals
+    })
+    $ui.UndoClear.Add_Click({
+        $ui.UndoChecked = @{}
+        foreach ($toggle in $ui.UndoBoxes.Values) { $toggle.IsChecked = $false }
+        Update-UndoTotals
+    })
+    $ui.UndoExit.Add_Click({
+        $ui.UndoPanel.Visibility = 'Collapsed'
+        $ui.Editor.Visibility = 'Visible'
+        $ui.LoadingHistory = $ui.Reverting = $false
+        $ui.UndoIds = $ui.Plan = @()
+    })
+    $ui.UndoReview.Add_Click({ Start-ViewAction -Undo })
     $ui.Submit.Add_Click({ Start-ViewAction -Execute })
     $ui.Details.Add_Click({ Show-PlanLog (-not $ui.ShowDetails) })
     $ui.Admin.Add_Click({ Open-DeviceWindow })
     $ui.Consent.Add_Click({ $ui.Submit.IsEnabled = [bool]$ui.Consent.IsChecked })
     $ui.Back.Add_Click({
+        if ($ui.Reverting -and -not $ui.Executing -and -not $ui.LoadingHistory) {
+            Show-UndoPicker
+            return
+        }
         $ui.ReviewPanel.Visibility = 'Collapsed'
         $ui.Editor.Visibility = 'Visible'
         $ui.RU.IsEnabled = $ui.EN.IsEnabled = $ui.Help.IsEnabled = $true
@@ -640,7 +874,7 @@ function Initialize-View {
         $ui.Log.Clear()
     })
     $ui.Help.Add_Click({
-        $message = Get-Text "1. Выберите набор или нажмите «Снять всё». Отметьте нужные действия. На странице «Приложения» галочка означает удаление.`n`n2. «Проверить» покажет общий план профиля. «Весь компьютер» и Recall проверяются отдельно.`n`n3. Прочитайте план. Для удаления нужно подтвердить риск. Нажмите «Применить», чтобы внести изменения.`n`n«Откат» возвращает настройки по журналам, независимо от галочек. Подробности в README.ru.md." "1. Choose a preset or Clear all. Check individual actions. Checking an app means removing it.`n`n2. Review shows your combined profile plan. Device and Recall are separate.`n`n3. Read the plan and acknowledge risks before removing apps. Click Apply to make changes.`n`nUndo uses saved journals regardless of the current selection. See README.md for details."
+        $message = Get-Text "1. Выберите набор или нажмите «Снять всё». Отметьте нужные действия. На странице «Приложения» галочка означает удаление.`n`n2. «Проверить» покажет общий план профиля. «Весь компьютер» и Recall проверяются отдельно.`n`n3. Прочитайте план. Для удаления нужно подтвердить риск. Нажмите «Применить», чтобы внести изменения.`n`nХотите вернуть только «Галерею»? Откройте «Откат», включите один переключатель «Галерея», нажмите «Проверить» и «Откатить». Галочки на главной странице на откат не влияют." "1. Choose a preset or Clear all. Check individual actions. Checking an app means removing it.`n`n2. Review shows your combined profile plan. Device and Recall are separate.`n`n3. Read the plan and acknowledge risks before removing apps. Click Apply to make changes.`n`nTo restore just Gallery, open Undo, switch on Gallery only, click Review and then Undo changes. The main checkboxes do not affect Undo."
         [void][Windows.MessageBox]::Show($ui.Window, $message, 'NoThanks365', 'OK', 'Information')
     })
     $ui.Window.Add_Closing({

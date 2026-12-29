@@ -88,6 +88,34 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="RestoreSwitch" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Row" Background="White" CornerRadius="7" BorderBrush="Transparent" BorderThickness="1" Padding="15,10">
+              <DockPanel>
+                <Border DockPanel.Dock="Right" x:Name="Track" Background="#8494AA" CornerRadius="12"
+                        Width="40" Height="22" Padding="3" Margin="16,0,0,0" VerticalAlignment="Center">
+                  <Ellipse x:Name="Knob" Fill="White" HorizontalAlignment="Left" Width="16" Height="16"/>
+                </Border>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#F3F7FC"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="#EAF2FF"/>
+                <Setter TargetName="Track" Property="Background" Value="{StaticResource Blue}"/>
+                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="#D86C16"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
   <Grid x:Name="Root">
     <Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -175,6 +203,45 @@
           <StackPanel VerticalAlignment="Center">
             <TextBlock x:Name="Total" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
             <TextBlock x:Name="TotalHint" Style="{StaticResource Description}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </Grid>
+    <Grid x:Name="UndoPanel" Grid.Row="1" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <StackPanel Margin="32,20,32,4">
+        <DockPanel>
+          <Border DockPanel.Dock="Right" CornerRadius="8" Background="#E5EDFF" VerticalAlignment="Center" Padding="12,5">
+            <TextBlock x:Name="UndoScope" Foreground="#194BC7" FontWeight="SemiBold" FontSize="13"/>
+          </Border>
+          <TextBlock x:Name="UndoTitle" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+        </DockPanel>
+        <TextBlock x:Name="UndoIntro" Style="{StaticResource Description}" FontSize="14" Margin="0,6,0,14"/>
+        <DockPanel>
+          <Button x:Name="UndoClear" DockPanel.Dock="Right" Style="{StaticResource Light}" Margin="6,0,0,0"/>
+          <Button x:Name="UndoAll" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+          <Border Background="White" BorderBrush="#D4DDEB" BorderThickness="1" CornerRadius="7" Padding="10,5" MaxWidth="390" HorizontalAlignment="Left">
+            <DockPanel>
+              <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#697B92" VerticalAlignment="Center" Margin="1,0,9,0"/>
+              <Button x:Name="UndoReset" DockPanel.Dock="Right" Style="{StaticResource Light}" Content="×" Padding="3,0" Visibility="Collapsed"/>
+              <Grid Width="245">
+                <TextBlock x:Name="UndoPlaceholder" Foreground="#697B92" VerticalAlignment="Center" FontSize="13" IsHitTestVisible="False"/>
+                <TextBox x:Name="UndoSearch" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" MinHeight="24"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+        </DockPanel>
+      </StackPanel>
+      <ScrollViewer Grid.Row="1" x:Name="UndoScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="32,0,16,20" Margin="0,3,7,0">
+        <StackPanel x:Name="UndoList"/>
+      </ScrollViewer>
+      <Border Grid.Row="2" Background="White" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="30,14">
+        <DockPanel>
+          <Button x:Name="UndoReview" Style="{StaticResource Primary}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
+          <Button x:Name="UndoExit" VerticalAlignment="Center" Margin="0,0,18,0"/>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="UndoTotal" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="UndoNote" Style="{StaticResource Description}" Margin="0,2,0,0"/>
           </StackPanel>
         </DockPanel>
       </Border>

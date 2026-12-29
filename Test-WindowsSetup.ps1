@@ -162,7 +162,9 @@ function Get-TestPreview($parameters) {
     $output = @(Invoke-WindowsSetup @parameters -PassThru *>&1)
     $plans = @($output | Where-Object { $_.PSObject.Properties['PlanItems'] })
     Assert-True ($plans.Count -eq 1 -and $plans[0].PlanItems -is [string[]]) 'one typed plan among merged streams'
-    if ($parameters['Mode'] -ne 'Undo') {
+    if ($parameters['Mode'] -eq 'History') {
+        Assert-True ($output.Count -eq 1) 'History returns only one object in a GUI runspace'
+    } elseif ($parameters['Mode'] -ne 'Undo') {
         Assert-True ($plans[0].PlanState -is [string] -and $plans[0].PlanState.Length -gt 0) 'state token even for an empty preview'
     }
     return $plans[0]
@@ -194,7 +196,12 @@ try {
     Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Device,Work -Items WidgetBoard } 'Device'
     Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Device -Items WidgetBoard } 'Device'
     Assert-Failure { Invoke-WindowsSetup -Mode List -Groups Start -Items Tips } 'Items'
-    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Groups Device -Items WidgetBoard } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Groups Device -Items WidgetBoard } 'Device'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items Gallery } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode History -Items Gallery } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode History -Groups Explorer } 'Groups'
+    Assert-Failure { Invoke-WindowsSetup -Mode History -Groups Device -SettingsOnly } 'SettingsOnly'
+    Assert-True ((Get-TestPreview @{Mode='History'}).PlanItems.Count -eq 0) 'History before setup'
     Assert-Failure { Invoke-WindowsSetup -Mode Preview -ExpectedPlan Tips } 'ExpectedPlan'
     Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Explorer -PassThru } 'PassThru'
     Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan @() } 'ExpectedPlan'
@@ -318,7 +325,10 @@ try {
     $fake.Registry = @{ ThisPC = 1 }
     $emptyBatch = Get-TestPreview $undoRequest
     Assert-True ($emptyBatch.PlanItems.Count -eq 1 -and $emptyBatch.PlanItems[0] -like 'Journal:*') 'journal cleanup before first write'
-    Invoke-WindowsSetup -Mode Undo -ExpectedPlan $emptyBatch.PlanItems *> $null
+    Assert-True (((Get-TestPreview @{Mode='History'}).PlanItems -join ',') -ceq 'ArchiveEmpty') 'interruption before first write listed as archive only'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items ThisPC } 'Items'
+    $cleanupPlan = Get-TestPreview @{Mode='Undo'; WhatIf=$true; Items='ArchiveEmpty'}
+    Invoke-WindowsSetup -Mode Undo -Items ArchiveEmpty -ExpectedPlan $cleanupPlan.PlanItems *> $null
     Assert-True ($fake.Registry.ThisPC -eq 1) 'interruption before first write'
     $path = Save-SetupJournal $contextForTest $plan
     [IO.File]::Move($path, ($path -replace '-0\.json$', '-1.json'))
@@ -613,6 +623,123 @@ try {
     Assert-True ($software.PlanItems.Count -eq 3 -and 'OneDrive' -in $software.PlanItems -and '9WZDNCRFHVFW' -in $software.PlanItems) 'normal recovery still available after settings-only undo'
     Invoke-WindowsSetup -Mode Undo -ExpectedPlan $software.PlanItems *> $null
     Assert-True ($drive.State -eq 'User' -and $store.Installed.Count -eq ($keep.Count + $apps.Count)) 'restore remaining clients'
+    # Selective recovery can narrow a single V1 file, then narrow V2 again.
+    $history = @{Mode='History'}
+    $fake.Registry = @{ ThisPC = 2; Gallery = 1 }
+    Invoke-TestSetup Apply Explorer
+    $batch = @(Get-ActiveFiles)[0]
+    $original = [IO.File]::ReadAllText($batch)
+    $writes = $fake.Writes
+    foreach ($bad in @($null,'','  ','Unknown','Gallery,','Gallery,Extensions','ArchiveEmpty','OneDrive','9WZDNCRFHVFW','WidgetBoard')) {
+        Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items $bad } 'Items'
+    }
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items @() } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items @('Gallery',$null) } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items '9WZDNCRFHVFW' -SettingsOnly } 'Items'
+    Assert-True ($fake.Writes -eq $writes -and [IO.File]::ReadAllText($batch) -ceq $original) 'empty and missing selections never widen Undo'
+    $one = @{Mode='Undo'; WhatIf=$true; Items='Gallery'}
+    $galleryPlan = Get-TestPreview $one
+    Assert-True ($galleryPlan.PlanItems.Count -eq 2 -and 'Gallery' -in $galleryPlan.PlanItems) 'Gallery only preview'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items 'Gallery,Home' -ExpectedPlan $galleryPlan.PlanItems } 'WhatIf'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan $galleryPlan.PlanItems } 'WhatIf'
+    $fake.Drop = 'Gallery'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items Gallery -ExpectedPlan $galleryPlan.PlanItems } 'Undo'
+    Assert-True ([IO.File]::ReadAllText($batch) -ceq $original) 'failed write leaves all prior records'
+    $fake.Drop = ''
+    Invoke-WindowsSetup -Mode Undo -Items Gallery -ExpectedPlan $galleryPlan.PlanItems *> $null
+    Assert-True ($fake.Registry.Gallery -eq 1 -and $fake.Registry.ThisPC -eq 1 -and $fake.Registry.Home -eq 0) 'undo one preference in a batch'
+    $remaining = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($batch))
+    Assert-True ($remaining.Version -eq 2 -and $remaining.Changes.Count -eq 2) 'atomic replacement retains a readable subset'
+    $archives = @([IO.Directory]::GetFiles($sandbox,'closed-*.json') | Where-Object { [IO.File]::ReadAllText($_) -ceq $original })
+    Assert-True ($archives.Count -eq 1) 'previous full batch is archived'
+    Assert-True (((Get-TestPreview $history).PlanItems -join ',') -eq 'Home,ThisPC') 'partial undo removes just its own history item'
+    Invoke-WindowsSetup -Mode Apply -Groups Explorer -Items Gallery *> $null
+    $fake.Registry.Home = 7
+    $manual = Get-TestPreview @{Mode='Undo'; WhatIf=$true; Items='Home'; SettingsOnly=$true}
+    Assert-True ($manual.PlanItems.Count -eq 1 -and $manual.PlanItems[0] -like 'Journal:*') 'manual change needs journal closure only'
+    Invoke-WindowsSetup -Mode Undo -Items Home -SettingsOnly -ExpectedPlan $manual.PlanItems *> $null
+    Assert-True (((Get-TestPreview $history).PlanItems -join ',') -eq 'Gallery,ThisPC') 'reapply restored item then retire a manual override'
+    Invoke-TestSetup Undo
+    Assert-True ($fake.Registry.ThisPC -eq 2 -and $fake.Registry.Gallery -eq 1 -and $fake.Registry.Home -eq 7) 'full undo after selective undo and reapplication'
+
+    $fake.Registry = @{}
+    # Keep a read handle open that denies File.Replace. The original must
+    # survive and a second Undo must be able to complete the pending split.
+    Invoke-TestSetup Apply Explorer
+    $batch = @(Get-ActiveFiles)[0]
+    $original = [IO.File]::ReadAllText($batch)
+    $denyReplace = [IO.File]::Open($batch, 'Open', 'Read', 'Read')
+    try { Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items Gallery } 'Replace' }
+    finally { $denyReplace.Dispose() }
+    Assert-True ([IO.File]::ReadAllText($batch) -ceq $original -and -not $fake.Registry.ContainsKey('Gallery')) 'busy journal remains retryable after registry write'
+    Invoke-WindowsSetup -Mode Undo -Items Gallery *> $null
+    Assert-True (((Get-TestPreview $history).PlanItems -join ',') -eq 'Home,ThisPC') 'resumes after interrupted journal replacement'
+    Invoke-TestSetup Undo
+
+    $prefix = Save-SetupJournal $contextForTest $plan
+    [IO.File]::Move($prefix, ($prefix -replace '-0\.json$', '-2.json'))
+    $fake.Registry = @{ThisPC=1; Home=0; Gallery=0}
+    $interruptPlan = Get-TestPreview @{Mode='Undo'; Items='ThisPC'; WhatIf=$true}
+    Invoke-WindowsSetup -Mode Undo -Items ThisPC -ExpectedPlan $interruptPlan.PlanItems *> $null
+    Assert-True (((Get-TestPreview $history).PlanItems -join ',') -eq 'Home') 'V2 never includes unattempted suffix of interrupted V1'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items Gallery } 'Items'
+    Assert-Failure { Invoke-TestSetup Apply Start } 'Undo'
+    Invoke-TestSetup Undo
+    Assert-True ($fake.Registry.Count -eq 1 -and $fake.Registry.Gallery -eq 0) 'pending prefix only after interrupted partial rollback'
+    $fake.Registry = @{}
+    $store.Admin = $true
+    Invoke-TestSetup Apply Device
+    Assert-True ((Get-TestPreview @{Mode='History'; Groups='Device'}).PlanItems.Count -eq 4) 'device history'
+    Assert-True ((Get-TestPreview $history).PlanItems.Count -eq 0) 'device entries absent in profile history'
+    $machinePlan = Get-TestPreview @{Mode='Undo'; Groups='Device'; Items='ActivityUpload,ActivityPublish'; WhatIf=$true}
+    Invoke-WindowsSetup -Mode Undo -Groups Device -Items ActivityPublish,ActivityUpload -ExpectedPlan $machinePlan.PlanItems *> $null
+    Assert-True ($fake.Registry.Count -eq 2 -and $fake.Registry.WidgetBoard -eq 0 -and $fake.Registry.DeviceDiagnostics -eq 1) 'device batch split'
+    Invoke-TestSetup Undo Device
+    $store.Admin = $false
+
+    Invoke-TestSetup Apply 'News,OneDrive,Explorer'
+    # Simulate records changing from archive-only to actionable after the
+    # final preview, while a different restoration step was still running.
+    $byId = @{}
+    foreach ($pref in Get-SetupCatalog) { if (-not $pref.Machine) { $byId[$pref.Id] = $pref } }
+    $pending = Get-UndoScope $contextForTest $byId $false $null
+    $writes = $fake.Writes
+    $installed = $store.Installed.Count
+    $restores = $drive.Restores
+    Assert-Failure { Restore-SetupBatches $contextForTest $pending $byId -Approved 'Journal:archive-only' } 'OneDrive'
+    Assert-True ($fake.Writes -eq $writes -and $store.Installed.Count -eq $installed -and $drive.Restores -eq $restores) 'archive-only approval cannot write settings or reinstall software'
+    Assert-True ((Get-TestPreview $history).PlanItems.Count -eq 6) 'changed archive-only records remain pending'
+    $store.FailScan = $true
+    $drive.Busy = $true
+    $fake.Unreadable = 'Home'
+    $allPending = Get-TestPreview $history
+    Assert-True ($allPending.PlanItems.Count -eq 6 -and 'OneDrive' -in $allPending.PlanItems -and '9WZDNCRFHVFW' -in $allPending.PlanItems) 'history uses no live app checks'
+    Assert-True ((Get-TestPreview @{Mode='History'; SettingsOnly=$true}).PlanItems.Count -eq 3) 'history settings-only'
+    $galleryPlan = Get-TestPreview $one
+    $newsJson = [IO.File]::ReadAllText($storePath)
+    [IO.File]::WriteAllText($storePath,'{')
+    Invoke-WindowsSetup -Mode Undo -Items Gallery -ExpectedPlan $galleryPlan.PlanItems *> $null
+    Assert-True ($fake.Registry.Count -eq 2 -and [IO.File]::ReadAllText($storePath) -eq '{') 'irrelevant software journals never validated for registry Undo'
+    $fake.Unreadable = ''
+    $store.FailScan = $false
+    $weather = Get-TestPreview @{Mode='Undo'; WhatIf=$true; Items='9WZDNCRFJ3Q2'}
+    Invoke-WindowsSetup -Mode Undo -Items 9WZDNCRFJ3Q2 -ExpectedPlan $weather.PlanItems *> $null
+    Assert-True ($store.Installed['Microsoft.BingWeather_8wekyb3d8bbwe'] -and -not $store.Installed['Microsoft.BingNews_8wekyb3d8bbwe'] -and $drive.State -eq 'Absent') 'restore exactly one app without touching other records'
+    $drive.Busy = $false
+    $store.FailScan = $true
+    Invoke-WindowsSetup -Mode Undo -Items OneDrive *> $null
+    Assert-True ($drive.State -eq 'User' -and $fake.Registry.Count -eq 2) 'OneDrive only without AppX'
+    $store.FailScan = $false
+    [IO.File]::WriteAllText($storePath,$newsJson)
+    $store.Installed['Microsoft.BingNews_8wekyb3d8bbwe'] = $true
+    $fake.Registry.Remove('Home')
+    Assert-True ((Get-TestPreview $history).PlanItems.Count -eq 3) 'manual restoration does not remove history'
+    $archive = Get-TestPreview @{Mode='Undo'; WhatIf=$true; Items='Home'}
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Items 'Home,9WZDNCRFHVFW' -ExpectedPlan $archive.PlanItems } 'WhatIf'
+    Invoke-WindowsSetup -Mode Undo -Items 'Home,9WZDNCRFHVFW' *> $null
+    Assert-True (((Get-TestPreview $history).PlanItems -join ',') -eq 'ThisPC') 'archive manually restored items only'
+    Invoke-TestSetup Undo
+    Assert-True ($fake.Registry.Count -eq 0 -and (Get-TestPreview $history).PlanItems.Count -eq 0) 'legacy full Undo still works'
     Write-Output "PASS $script:passed checks in PowerShell $($PSVersionTable.PSVersion). Simulated registry, Store and OneDrive only."
 } finally {
     # Remove only files in this unique, flat scratch directory. Never recurse.

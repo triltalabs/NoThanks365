@@ -166,13 +166,19 @@ This page starts empty and has its own plan. Check the policies you want, choose
 
 ## Undo
 
-**Undo uses saved changes, regardless of which boxes are checked now.** Unchecking a box or choosing Clear all only changes the next plan.
+**To bring back just Gallery** and keep your other changes, open `Start.cmd` on the same PC under the same Windows account.
 
-1. On the same PC, open `Start.cmd` under the same Windows account. From **Settings**, click **Undo** to review all changes still tracked for this account, including the Recall policy.
-2. Check the proposed restorations. Click **Undo changes** to start recovery. Afterward, review any warnings and sign out and back in.
-3. For computer-wide changes, open **Device** as the same administrator who applied them. Click **Undo**, review its separate plan and click **Undo changes**.
+1. On **Settings**, click **Undo**. The list shows changes you can still undo from previous runs. All switches start off, regardless of the boxes checked on the setup pages.
+2. Search for **Gallery** and turn on only that switch. Choosing an item leaves Windows unchanged.
+3. Click **Review**. Check that the plan lists only Gallery, then click **Undo changes**. Reopen File Explorer. If Gallery is still hidden, sign out and back in.
 
-If an app error blocks recovery, click **Review settings-only undo** and read the new plan. In this mode **Undo changes** restores only profile settings, including the Recall policy. App and OneDrive journals remain available for the next recovery attempt.
+![Undo selection with only Gallery enabled](assets/undo-en.png)
+
+- **Multiple items.** Turn on individual switches or click **Select all**. To restore only settings, leave apps and OneDrive off. Unselected changes stay in history.
+- **Search.** **Select matches** turns on visible items and leaves the rest as you chose them. **Review** includes every selection, even those hidden by the filter. **Clear all** resets the entire selection.
+- **Device policies** — open **Device** as the same administrator who applied them. Click **Undo** for a separate list. The Recall policy appears in your personal history.
+- **Older journals** — you can use them with this version. After a partial undo, keep using this version or a newer one.
+- **Close records only** means the app will keep a setting you already restored or changed manually. Confirmation retires the selected record from the undo list. The same applies to apps already installed.
 
 | Item | What Undo can restore |
 | --- | --- |
@@ -217,7 +223,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 
 `-Groups "Start,Explorer"` limits changes to Start and File Explorer. `-Groups "Default,Work"` adds Work to the full profile. To keep Xbox, Game Bar and Gaming Services while applying the other defaults, use `-Groups "Start,Explorer,Offers,Privacy,Bing,Widgets,Copilot,News,Clipchamp,Games,OneDrive"`. Always use the same group list for preview and application.
 
-Use `-Items` to narrow down a group. For example, `-Groups Work -Items Extensions` selects just the file extension setting shown in the screenshot above.
+For `Preview` and `Apply`, use `-Items` to narrow down a group. For example, `-Groups Work -Items Extensions` selects just the file extension setting.
 
 **Apply Default including app removal**
 
@@ -225,7 +231,23 @@ Use `-Items` to narrow down a group. For example, `-Groups Work -Items Extension
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply
 ```
 
-**Undo changes to the current account** · `-WhatIf` only previews the rollback.
+**Undo selected changes** · List active IDs for your account using the `PlanItems` property.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -Command "(& .\WindowsSetup.ps1 -Mode History -PassThru).PlanItems"
+```
+
+If the list includes `Gallery`, preview its rollback with `-WhatIf`, then run the second command. Omit `-Groups` for personal changes.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Items Gallery -WhatIf
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Items Gallery
+```
+
+**Full account rollback** · Without `-Items`, Undo selects all active changes for the current account.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -WhatIf
@@ -235,7 +257,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo
 ```
 
-For settings recovery without reinstalling apps, add `-SettingsOnly` to both Undo commands above.
+To restore all profile settings without reinstalling apps or OneDrive, add `-SettingsOnly` to both full rollback commands.
 
 **Device policies** · Use the same elevated account for both operations. `ConnectedSearchUseWeb` applies only to Enterprise, Education and IoT Enterprise. `AllowTelemetry=1` retains required Windows diagnostics. Other software has its own settings.
 
@@ -247,7 +269,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups Device
 ```
 
-**Undo device policies**
+**Undo device policies** · In the same elevated shell, use `-Groups Device` for both History and Undo. To select individual policies, add `-Items` with their IDs to both commands below.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Groups Device -WhatIf
