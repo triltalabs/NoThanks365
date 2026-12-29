@@ -2,20 +2,60 @@ English | [Русский](README.ru.md)
 
 # NoThanks365
 
-[Download ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) · [MIT license](LICENSE) · [Quick start](#quick-start) · [Undo](#undo)
+![An orange cat swats away a flock of pop-ups with one paw](assets/no-thanks.svg)
 
-Windows 11 would like to finish setting up your PC. You already did. **Run without arguments to preview changes.**
+[Download ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) · [Choose changes](#choose-changes) · [Checklists](#checklists) · [Undo](#undo) · [PowerShell](#powershell) · [MIT license](LICENSE)
+
+Pick what to hide, turn off or remove from Windows 11. You get to review the plan before anything changes.
+
+1. [Download the ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) and **extract all files**.
+2. Double-click **`Start.cmd`** in the extracted folder. Choose **EN** or **RU**.
+3. Check the actions you want and click **Review**. Windows stays unchanged until you click **Apply**.
+
+Use your usual Windows account. Personal settings require no administrator rights or commands. The app uses Windows PowerShell 5.1, included with Windows 11.
+
+<details>
+<summary>Windows blocked the downloaded files</summary>
+
+Check that the ZIP came from this repository and review the code. If Windows marked the files as downloaded and `RemoteSigned` blocked them, right-click the original ZIP → **Properties → Unblock → Apply**, then extract it again to a fresh folder. If your organization manages script execution, follow its policy.
+
+</details>
+
+## Choose changes
+
+**A check means “do this.”** On **Apps**, check the apps you want to **remove**. Pick a preset at the top of the window first, then adjust individual checkboxes. Choosing a preset again replaces all profile selections.
+
+| Starting selection | What gets checked |
+| --- | --- |
+| **Settings only** · selected on opening | Start, File Explorer, suggestions, privacy, web search and the Widgets button. Keeps all apps and OneDrive. |
+| **Default** | The same settings **plus app removal**, including Xbox, Game Bar, Gaming Services and unused OneDrive. |
+| **Clear all** | Unchecks everything so you can pick individual actions. It leaves past changes in place. |
 
 > [!WARNING]
-> **Default can remove Store apps including Xbox, Game Bar and Gaming Services, plus the OneDrive sync client.** Use the [settings-only profile](#keep-all-apps) to keep them. Removal can erase local app data and break Game Pass games. Removal and recovery have only been tested in simulations. Back up your work before applying changes.
+> **Back up important data first.** App removal can erase settings, caches, projects and game saves. If you play Game Pass or Store games, uncheck **Xbox, Xbox Game Bar and Gaming Services** under Apps. If you use OneDrive, uncheck that too. Removal and recovery have only been tested in simulations.
 
-## Included in Default
+**Example · Show file name extensions only**
 
-`Default` = `Start,Explorer,Offers,Privacy,Bing,Widgets,Apps,OneDrive`. The script targets the current user. See the Gaming Services caveat below.
+Choose **Clear all → Extras → Show file name extensions**. Look for **Selected options — 1** at the bottom. All other settings and apps will stay as they are.
 
-✅ Included in `Default` · ⚙️ Opt-in · 🛡️ Left alone
+![One option selected under Extras. Click Review to see the plan](assets/options-en.png)
 
-A check mark means an action is included in the plan. Results depend on Windows version, permissions and app state.
+1. **Check the counts on the left.** Settings, Apps and Extras share one plan. Switching pages keeps your choices. Search filters only the current page and preserves hidden selections.
+2. **Click Review.** Check the planned actions, warnings and skipped items. **Details** shows reasons for skips. To keep an app, choose **Back to options**, uncheck it under Apps and review again.
+3. **Click Apply when the plan looks right.** For app removal, first check the confirmation box below the plan. If something changed since the preview, the app may ask you to review again.
+4. Read the result, save your work and sign out and back in. Check Start, Win+E, the taskbar and **Settings → Apps → Installed apps**.
+
+Each time you open the window, it starts with **Settings only**. The checkboxes show what you selected for this run, even if Windows already has those settings. To see what still needs changing, select the same items and click **Review**.
+
+## Checklists
+
+✅ Included in **Default** · ⚙️ Choose individually · 🛡️ Left alone
+
+The middle column gives the group name for the command line. In the window you can select individual actions within a group. Windows may block or ignore a setting or reset it after an update.
+
+### Settings
+
+Both **Settings only** and **Default** select these actions.
 
 | Action | Group | Limit or side effect |
 | --- | --- | --- |
@@ -40,9 +80,9 @@ A check mark means an action is included in the plan. Results depend on Windows 
 | ✅ Limit web results in Start | `Bing` | Build-dependent. **File Explorer also stops saving search queries.** |
 | ✅ Hide the taskbar Widgets button | `Widgets` | Skips `TaskbarDa` if protected. The board can still run. |
 
-### App removal
+### Apps
 
-`Apps` includes `Copilot`, `News`, `Clipchamp`, `Games`, `Xbox` and `GamingServices`. Each group can be selected separately. `OneDrive` is independent.
+**Default** preselects app removal. **Settings only** leaves this page unchecked. To remove just OneDrive, choose **Clear all → Apps**, check only OneDrive, then review the plan.
 
 | Action | Group | Limit or side effect |
 | --- | --- | --- |
@@ -58,7 +98,20 @@ A check mark means an action is included in the plan. Results depend on Windows 
 
 **Games** · Microsoft Solitaire Collection, Candy Crush Saga, Candy Crush Soda Saga, March of Empires (both editions), Disney Magic Kingdoms, Bubble Witch 3 Saga, FarmVille 2 Country Escape, Asphalt 8 and Asphalt 9 (Legends).
 
-## Optional changes
+<details>
+<summary>Why an app might be skipped and what removal can affect</summary>
+
+**Store apps.** Prefer a fresh profile before opening any apps. The script matches exact AppX package family names for the current user. It leaves packages provisioned for new users alone. It skips removal if App Installer or WinGet is unavailable or if it detects app data in LocalState, RoamingState, LocalCache, Settings or SystemAppData. Even unused apps may have files there. Detection can miss data elsewhere. **Settings, caches, projects and game saves may be lost.**
+
+**Xbox.** `Xbox` targets only `Microsoft.GamingApp` and `Microsoft.XboxGamingOverlay`. Protected packages stay installed. After Game Bar removal, a game or keyboard shortcut may trigger a prompt for an app to open `ms-gamingoverlay`.
+
+**Gaming Services.** The script requests removal of `Microsoft.GamingServices` only for this account and verifies that the package disappears from this profile. Windows manages the shared services and may remove them with the last user registration. If Windows refuses, the script never retries for all users. Restoring the package may require administrator approval in the [Microsoft Store](https://apps.microsoft.com/detail/9MWPM2CQNLHN). Check that your games launch after recovery.
+
+**OneDrive.** The script uses the Microsoft-signed Windows installer with `/uninstall`. It skips removal if it detects a shared installation, a linked account, OneDrive files or redirected folders, or if it cannot verify the client’s status. It never manually deletes OneDrive folders. If you have ever used sync here, leave `OneDrive` out.
+
+</details>
+
+### Extras
 
 | Action | Group | Limit or side effect |
 | --- | --- | --- |
@@ -66,16 +119,31 @@ A check mark means an action is included in the plan. Results depend on Windows 
 | ⚙️ Show file extensions | `Work` | Names on disk stay the same. |
 | ⚙️ Add End task to the taskbar menu | `Work` | Using it can discard unsaved work. |
 | ⚙️ Hide sync provider notifications in Explorer | `QuietSync` | May also hide useful messages. |
+
+### Device
+
+This page starts empty and has its own plan. Check the policies you want, choose **Open as admin** and approve the Windows prompt. Only your device policy selections carry over to the new window. If already elevated, stay in the current window. Click **Review**, then **Apply**. These changes affect everyone using this PC. Supported editions are Windows 11 Pro, Enterprise, Education and IoT Enterprise.
+
+| Action | Group | Limit or side effect |
+| --- | --- | --- |
 | ⚙️ Disable the Widgets board and feed | `Device` | All users. Requires admin rights. |
 | ⚙️ Block publishing user activities | `Device` | Does not erase earlier activity. |
 | ⚙️ Block cloud upload of activity history | `Device` | Applies across this PC. |
 | ⚙️ Limit device diagnostics to required data | `Device` | Keeps required reporting. |
 | ⚙️ Block web results in Windows Search | `Device` | Enterprise, Education and IoT Enterprise only. |
+
+### Recall
+
+| Action | Group | Limit or side effect |
+| --- | --- | --- |
 | ⚙️ Block future Recall snapshots | `Recall` | **Windows permanently deletes existing snapshots.** |
 
-`Device` applies to the whole PC on Windows 11 Pro, Enterprise, Education and IoT Enterprise. Run it separately as administrator. `Recall` requires a separate, explicit decision.
+> [!CAUTION]
+> **Undo cannot bring back deleted snapshots.** To keep them, leave this page unchecked and [pause capture in Windows](https://support.microsoft.com/en-us/windows/privacy/privacy-and-control-over-your-recall-experience).
+>
+> Recall has a separate plan, initially empty. Select the action and click **Review**. To proceed, check the separate consent box for deleting snapshots and click **Apply**. Recall stays installed. The policy applies to the current account on Windows 11 24H2 build 26100.3915 or later, Pro and above.
 
-## What stays in place
+### What stays in place
 
 | Area | Components left alone |
 | --- | --- |
@@ -86,22 +154,48 @@ A check mark means an action is included in the plan. Results depend on Windows 
 | 🛡️ Games and launchers | Steam, Battle.net, other third-party launchers, anti-cheat software, Windows Game Mode and Xbox Identity Provider |
 | 🛡️ Everyday apps | Calculator, Notepad, Paint, Photos, Snipping Tool, Terminal, Quick Assist |
 
-## Quick start
+## Undo
 
-Extract the ZIP and review [WindowsSetup.ps1](WindowsSetup.ps1). Open a regular 64-bit PowerShell window in its folder under your own account. Windows PowerShell 5.1 comes with Windows 11. For PowerShell 7, replace `powershell.exe` with `pwsh`.
+**Undo uses saved changes, regardless of which boxes are checked now.** Unchecking a box or choosing Clear all only changes the next plan.
 
-`List` shows the available options. `Preview` checks your PC without applying changes. Add `-Verbose` to see registry targets.
+1. On the same PC, open `Start.cmd` under the same Windows account. From **Settings**, click **Undo** to review all changes still tracked for this account, including the Recall policy.
+2. Check the proposed restorations. Click **Undo changes** to start recovery. Afterward, review any warnings and sign out and back in.
+3. For computer-wide changes, open **Device** as the same administrator who applied them. Click **Undo**, review its separate plan and click **Undo changes**.
+
+If an app error blocks recovery, click **Review settings-only undo** and read the new plan. In this mode **Undo changes** restores only profile settings, including the Recall policy. App and OneDrive journals remain available for the next recovery attempt.
+
+| Item | What Undo can restore |
+| --- | --- |
+| Registry | Restores prior values and removes entries that were absent. Preserves later changes that differ from the script’s values. Empty keys can remain. |
+| Store apps | Tries local registration first, then WinGet from the Microsoft Store. If you need to accept terms or install manually, copy the link shown into a browser, install the app in the Store and retry Undo. Internet access may be required. Availability and versions can change. |
+| OneDrive | Tries to reinstall the client if it is still missing after removal. If setup is unavailable, install the [desktop client](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive) and retry Undo. |
+| User data | **No recovery of files, app settings, projects, game saves, Recall snapshots, account sign-in or sync choices.** |
+
+If the installation or rollback stops midway, some changes may remain. Keep the journals, fix the reported issue and review **Undo** again. The journals contain machine and user identifiers. Keep them private and leave these folders intact.
+
+- **Your account** — `%LOCALAPPDATA%\WindowsSetup\Backups`
+- **Device** — `%ProgramFiles%\NoThanks365\Device`
+
+## PowerShell
+
+<details>
+<summary>Command line, groups and simulated tests</summary>
+
+Run these commands from the extracted folder in 64-bit Windows PowerShell 5.1. For PowerShell 7, replace `powershell.exe` with `pwsh`. Add `-Language en` or `-Language ru` to choose a language and `-Verbose` to see registry targets. `RemoteSigned` applies only to the launched process.
+
+**The command line and the window start with different selections.** Running `WindowsSetup.ps1` without arguments previews `Default`. `-Mode Apply` without groups includes app removal. Select `-Groups` explicitly to replace that list.
+
+- `Default` = `Start,Explorer,Offers,Privacy,Bing,Widgets,Apps,OneDrive`
+- `Apps` = `Copilot,News,Clipchamp,Games,Xbox,GamingServices`
+
+**List groups and preview Default**
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode List
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview
 ```
 
-Messages appear in Russian on Russian-language systems and in English elsewhere. Use `-Language en` or `-Language ru` to override. `RemoteSigned` applies only to this process. If Windows blocks the script, verify the download and your organization’s policies.
-
-### Keep all apps
-
-Run the first command, review the plan, then run the second. Both exclude `Apps` and `OneDrive`.
+**Keep all apps** · Review the first command’s output before running the second.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups "Start,Explorer,Offers,Privacy,Bing,Widgets"
@@ -111,52 +205,17 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups "Start,Explorer,Offers,Privacy,Bing,Widgets"
 ```
 
-`-Groups` replaces the default selection. Use `-Groups "Start,Explorer"` for just Start and File Explorer or `-Groups "Default,Work"` to add Work to the full profile. Use the same groups for preview and application.
+`-Groups "Start,Explorer"` limits changes to Start and File Explorer. `-Groups "Default,Work"` adds Work to the full profile. To keep Xbox, Game Bar and Gaming Services while applying the other defaults, use `-Groups "Start,Explorer,Offers,Privacy,Bing,Widgets,Copilot,News,Clipchamp,Games,OneDrive"`. Always use the same group list for preview and application.
 
-**Keeping Xbox for Game Pass?** Replace the group list in both commands with `-Groups "Start,Explorer,Offers,Privacy,Bing,Widgets,Copilot,News,Clipchamp,Games,OneDrive"` to keep Xbox, Game Bar and Gaming Services. The `Default` and `Apps` shortcuts include both `Xbox` and `GamingServices`.
+Use `-Items` to narrow down a group. For example, `-Groups Work -Items Extensions` selects just the file extension setting shown in the screenshot above.
 
-### Apply Default with app removal
-
-**Store apps.** Prefer a fresh profile before opening any apps. The script matches exact AppX package family names for the current user. It leaves packages provisioned for new users alone. It skips removal if App Installer or WinGet is unavailable or if it detects app data in LocalState, RoamingState, LocalCache, Settings or SystemAppData. Even unused apps may have files there. Detection can miss data elsewhere. **Settings, caches, projects and game saves may be lost.**
-
-**Xbox.** `Xbox` targets only `Microsoft.GamingApp` and `Microsoft.XboxGamingOverlay`. Protected packages stay installed. After Game Bar removal, a game or keyboard shortcut may trigger a prompt for an app to open `ms-gamingoverlay`.
-
-**Gaming Services.** The script requests removal of `Microsoft.GamingServices` only for this account and verifies that the package disappears from this profile. Windows manages the shared services and may remove them with the last user registration. If Windows refuses, the script never retries for all users. Restoring the package may require administrator approval in the [Microsoft Store](https://apps.microsoft.com/detail/9MWPM2CQNLHN). Check that your games launch after recovery.
-
-**OneDrive.** The script uses the Microsoft-signed Windows installer with `/uninstall`. It skips removal if it detects a shared installation, a linked account, OneDrive files or redirected folders, or if it cannot verify the client’s status. It never manually deletes OneDrive folders. If you have ever used sync here, leave `OneDrive` out.
-
-If the default preview matches what you want, apply it.
+**Apply Default including app removal**
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply
 ```
 
-### Device policies
-
-Open a separate elevated shell. Review the first command’s output before running the second. `ConnectedSearchUseWeb` applies only to Enterprise, Education and IoT Enterprise. `AllowTelemetry=1` limits Windows to required diagnostic data. Third-party apps have their own settings.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups Device
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups Device
-```
-
-### Recall
-
-> [!CAUTION]
-> **Windows permanently deletes existing Recall snapshots.** To keep them, leave this group out and use [Recall settings](https://support.microsoft.com/en-us/windows/privacy/privacy-and-control-over-your-recall-experience) to pause capture.
->
-> Only an explicit `-Groups Recall -AllowRecallSnapshotDeletion` selection during Apply requests this change. It sets the current user’s `DisableAIDataAnalysis=1` policy on Windows 11 24H2 build 26100.3915 or later, Pro and above. Recall stays installed. The regular Undo command restores only the policy.
-
-## Verify the result
-
-Review warnings, save your work, sign out and sign back in. Check Start, Win+E, the taskbar and **Settings → Apps → Installed apps**. Repeat Preview with the same groups. Windows can ignore a registry value or reset it after an update. Protected values are skipped. Performance gains are not guaranteed.
-
-## Undo
-
-Use the same account on the same PC. First preview Undo with `-WhatIf`, then run the second command to undo **all changes still tracked for your account**. Earlier changes may remain after an installer failure. Check the rollback plan before retrying.
+**Undo changes to the current account** · `-WhatIf` only previews the rollback.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -WhatIf
@@ -166,7 +225,19 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo
 ```
 
-**For Device only**, use the original administrator account in an elevated shell. The device journal is separate.
+For settings recovery without reinstalling apps, add `-SettingsOnly` to both Undo commands above.
+
+**Device policies** · Use the same elevated account for both operations. `ConnectedSearchUseWeb` applies only to Enterprise, Education and IoT Enterprise. `AllowTelemetry=1` retains required Windows diagnostics. Other software has its own settings.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Preview -Groups Device
+```
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Apply -Groups Device
+```
+
+**Undo device policies**
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Groups Device -WhatIf
@@ -176,28 +247,30 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\WindowsSetup.ps1 -Mode Undo -Groups Device
 ```
 
-| Item | What Undo can restore |
-| --- | --- |
-| Registry | Restores prior values and removes entries that were absent. Preserves later changes that differ from the script’s values. Empty keys can remain. |
-| Store apps | Tries local registration first, then WinGet with the `msstore` source. You may need internet access and may be asked to accept Store terms. Availability and versions can change. |
-| OneDrive | If the client removed by the script is still missing, tries `OneDriveSetup.exe /silent`. If setup is unavailable, install the [desktop client](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive) and retry Undo. |
-| User data | **No recovery of files, app settings, projects, game saves, Recall snapshots, account sign-in or sync choices.** |
+**Recall is separate.** Applying `-Groups Recall -AllowRecallSnapshotDeletion` sets the current user’s `DisableAIDataAnalysis=1` policy. **Windows permanently deletes existing snapshots.** Undo restores only the policy.
 
-Keep the profile journals in `%LOCALAPPDATA%\WindowsSetup\Backups` and the machine policy journals in `%ProgramFiles%\NoThanks365\Device` intact. They contain machine and user identifiers. Keep them private. If interrupted, preview Undo. If recovery fails, keep the journals, resolve the reported problem and retry. Sign out and back in to verify the result.
-
-## Simulated tests
-
-Run either command. The suite simulates the registry, Store apps and OneDrive. Applying changes and recovering on real Windows 11 installations remain unverified. Try a disposable VM first.
+**Simulated tests** · Choose the command for your shell. These tests simulate the registry, Store apps and OneDrive. Verify real changes in a disposable Windows 11 VM before relying on recovery.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-WindowsSetup.ps1
 pwsh -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-WindowsSetup.ps1
 ```
 
-## References
+On Windows, run the separate UI test to exercise buttons and checkboxes with simulated system actions.
+
+```powershell
+powershell.exe -STA -NoProfile -ExecutionPolicy RemoteSigned -File .\Test-NoThanks365.ps1
+```
+
+</details>
+
+<details>
+<summary>References</summary>
 
 - [Start](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection) · [Widgets](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests) · [Web results](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults) · [Explorer search history](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#disablesearchboxsuggestions)
 - [Diagnostics](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry) · [Privacy and activities](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy) · [Recall snapshot deletion](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableaidataanalysis)
 - [Remove-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/remove-appxpackage) · [Add-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/add-appxpackage) · [WinGet install](https://learn.microsoft.com/en-us/windows/package-manager/winget/install)
 - [OneDrive installation scope](https://learn.microsoft.com/en-us/sharepoint/per-machine-installation) · [Deployment switches](https://learn.microsoft.com/en-us/sharepoint/deploy-on-windows) · [Uninstall](https://support.microsoft.com/en-us/onedrive/turn-off-disable-or-uninstall-onedrive) · [Reinstall](https://support.microsoft.com/en-us/onedrive/reinstall-onedrive)
 - [WinUtil](https://github.com/ChrisTitusTech/winutil/blob/26.12.13/config/tweaks.json) · [Win11Debloat](https://github.com/Raphire/Win11Debloat/blob/3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3/Regfiles/Disable_Windows_Suggestions.reg) · [Sophia Script](https://github.com/farag2/Sophia-Script-for-Windows/blob/e5f22e74d102d3653c27351e166dbadafc5e73a5/src/Sophia_Script_for_Windows_11/Module/Sophia.psm1)
+
+</details>

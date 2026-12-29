@@ -17,6 +17,7 @@ function Get-MachinePolicy($item) { return $fake.Policy }
 $store = @{
     Installed = @{}; Removed = @(); Restored = @(); Data = ''; Block = ''; BadFamily = ''
     WinGet = $true; FailRestore = $false; FailRemove = $false; Admin = $false; FailScan = $false
+    LastArguments = @(); Register = $false; NoInstall = $false; Version = '1.0.0.0'
 }
 function Test-SetupAdmin { return $store.Admin }
 function Initialize-SetupAppx { if ($store.FailScan) { throw 'Mock AppX unavailable' } }
@@ -24,7 +25,7 @@ function Get-SetupWinGet { if ($store.WinGet) { return 'Mock' } }
 function Get-UserApp($app) {
     if ($store.Installed[$app.Family]) {
         [pscustomobject]@{
-            Name = $app.Name; PackageFullName = $app.Name + '_1.0.0.0_x64__mock'
+            Name = $app.Name; PackageFullName = "$($app.Name)_$($store.Version)_x64__mock"
             PackageFamilyName = if ($store.BadFamily -eq $app.Name) { 'unknown' } else { $app.Family }
             Status = 'Ok'; IsFramework = $false; IsResourcePackage = $false; IsDevelopmentMode = $false
             NonRemovable = $store.Block -eq $app.Name; SignatureKind = 'Store'
@@ -33,13 +34,21 @@ function Get-UserApp($app) {
 }
 function Test-UserAppData($app) { return $store.Data -eq $app.Name }
 function Remove-UserApp($fullName) {
-    $item = @(Get-SetupApps | Where-Object { ($_.Name + '_1.0.0.0_x64__mock') -eq $fullName })[0]
+    $item = @(Get-SetupApps | Where-Object { "$($_.Name)_$($store.Version)_x64__mock" -eq $fullName })[0]
     if (-not [IO.File]::Exists([IO.Path]::Combine($sandbox, "store-$($item.Product).json"))) { throw 'Missing app journal' }
     $store.Removed += $item.Family
     if (-not $store.FailRemove) { $store.Installed.Remove($item.Family) }
 }
-function Install-UserApp($app) {
+function Register-UserApp($app) {
+    if (-not $store.Register) { throw 'Mock package is not staged' }
+    $store.Installed[$app.Family] = $true
+}
+function Invoke-SetupWinGet($client, [string[]]$arguments) {
+    if ($client -ne 'Mock') { throw 'Unexpected WinGet client' }
+    $store.LastArguments = $arguments
     if ($store.FailRestore) { throw 'Mock offline' }
+    if ($store.NoInstall) { return }
+    $app = @(Get-SetupApps | Where-Object { $_.Product -eq $arguments[3] })[0]
     $store.Restored += $app.Family
     $store.Installed[$app.Family] = $true
 }
@@ -148,6 +157,16 @@ function Invoke-TestSetup([string]$action, [string]$selection) {
     if ($selection) { $parameters.Groups = $selection }
     Invoke-WindowsSetup @parameters *> $null
 }
+function Get-TestPreview($parameters) {
+    # The GUI consumes merged host, warning and success streams.
+    $output = @(Invoke-WindowsSetup @parameters -PassThru *>&1)
+    $plans = @($output | Where-Object { $_.PSObject.Properties['PlanItems'] })
+    Assert-True ($plans.Count -eq 1 -and $plans[0].PlanItems -is [string[]]) 'one typed plan among merged streams'
+    if ($parameters['Mode'] -ne 'Undo') {
+        Assert-True ($plans[0].PlanState -is [string] -and $plans[0].PlanState.Length -gt 0) 'state token even for an empty preview'
+    }
+    return $plans[0]
+}
 
 $script:passed = 0
 try {
@@ -161,6 +180,42 @@ try {
     Invoke-TestSetup Undo
     Assert-Failure { Invoke-TestSetup Apply 'Work,Typo' } 'Typo'
     Assert-Failure { Invoke-TestSetup Undo 'Explorer' } 'Groups'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Items ThisPC } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Explorer -Items @() } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Default -Items $null } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Explorer -Items 'Gallery, ' } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Explorer -Items ThisPC,NotListed } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Apps -Items OneDrive } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Games -Items 9WZDNCRFHVFW } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Default -Items NoSnapshots } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Default -Items WidgetBoard } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Recall -Items NoSnapshots } 'AllowRecall'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Recall,Offers -Items NoSnapshots -AllowRecallSnapshotDeletion } 'Recall'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Device,Work -Items WidgetBoard } 'Device'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Device -Items WidgetBoard } 'Device'
+    Assert-Failure { Invoke-WindowsSetup -Mode List -Groups Start -Items Tips } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Groups Device -Items WidgetBoard } 'Items'
+    Assert-Failure { Invoke-WindowsSetup -Mode Preview -ExpectedPlan Tips } 'ExpectedPlan'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Explorer -PassThru } 'PassThru'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan @() } 'ExpectedPlan'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan Tips } 'WhatIf'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -SettingsOnly } 'SettingsOnly'
+    Assert-Failure { Invoke-WindowsSetup -Mode Preview -SettingsOnly } 'SettingsOnly'
+    Assert-Failure { Invoke-WindowsSetup -Mode List -SettingsOnly } 'SettingsOnly'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Groups Device -SettingsOnly } 'SettingsOnly'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -Groups Start -SettingsOnly } 'SettingsOnly'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedState 'wrong' } 'ExpectedState'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Start -ExpectedState 'wrong' } 'ExpectedState'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Start -Items Tips -ExpectedState ' ' } 'ExpectedState'
+    Assert-Failure { Invoke-WindowsSetup -Mode Apply -Groups Start -Items Tips -ExpectedState 'wrong' -Language en } 'Preview'
+    $undoRequest = @{Mode = 'Undo'; WhatIf = $true}
+    Assert-True ((Get-TestPreview $undoRequest).PlanItems.Count -eq 0) 'no journals or backup directory'
+    $fake.Registry.ThisPC = 1
+    $fake.Denied = 'Gallery'
+    $preview = Get-TestPreview @{Groups = 'Explorer'; Items = 'ThisPC,Gallery,Home'}
+    Assert-True (($preview.PlanItems -join ',') -ceq 'Home') 'preview excludes matching and unwritable values'
+    $fake.Denied = ''
+    $fake.Registry = @{}
     Assert-True ($fake.Writes -eq 0 -and -not [IO.Directory]::Exists($sandbox)) 'read-only modes'
 
     $fake.Registry = @{ ThisPC = 2; Tips = 0; Settings353698 = 'Other'; SoftLanding = -1; Unrelated = 38 }
@@ -261,7 +316,9 @@ try {
     $plan = @(Get-SetupPlan @($catalog | Where-Object Group -eq Explorer) $contextForTest 6>$null)
     $null = Save-SetupJournal $contextForTest $plan
     $fake.Registry = @{ ThisPC = 1 }
-    Invoke-TestSetup Undo
+    $emptyBatch = Get-TestPreview $undoRequest
+    Assert-True ($emptyBatch.PlanItems.Count -eq 1 -and $emptyBatch.PlanItems[0] -like 'Journal:*') 'journal cleanup before first write'
+    Invoke-WindowsSetup -Mode Undo -ExpectedPlan $emptyBatch.PlanItems *> $null
     Assert-True ($fake.Registry.ThisPC -eq 1) 'interruption before first write'
     $path = Save-SetupJournal $contextForTest $plan
     [IO.File]::Move($path, ($path -replace '-0\.json$', '-1.json'))
@@ -446,6 +503,116 @@ try {
     Assert-True ($store.Installed.Count -eq $keep.Count -and -not $store.Installed[$gaming]) 'all unused apps including Gaming Services removed by default'
     Invoke-TestSetup Undo
     Assert-True ($store.Installed.Count -eq ($keep.Count + $apps.Count) -and $fake.Registry.Count -eq 0) 'restore entire profile'
+    # A user may tick a single item in a large group. Other items can become
+    # eligible between Preview and Apply and must still be left alone.
+    $drive.State = 'User'
+    $drive.Usage = 'Account'
+    $store.Data = 'Microsoft.BingWeather'
+    $selection = @{ Groups = 'Default'; Items = @('OneDrive','Gallery','9WZDNCRFHVFW','9WZDNCRFJ3Q2') }
+    $preview = Get-TestPreview $selection
+    Assert-True (($preview.PlanItems -join ',') -ceq 'Gallery,9WZDNCRFHVFW') 'mixed filtered preview'
+    $drive.Usage = 'Unused'
+    $store.Data = ''
+    $selection.Items = $preview.PlanItems
+    Invoke-WindowsSetup -Mode Apply @selection -NonInteractive *> $null
+    Assert-True ($fake.Registry.Count -eq 1 -and $fake.Registry.Gallery -eq 0 -and $drive.State -eq 'User') 'only approved preference'
+    Assert-True (-not $store.Installed['Microsoft.BingNews_8wekyb3d8bbwe'] -and $store.Installed.Count -eq ($keep.Count + $apps.Count - 1)) 'only approved app'
+    Assert-True ((Get-TestPreview $selection).PlanItems.Count -eq 0) 'matching and journalled items excluded'
+    $first = Get-TestPreview $undoRequest
+    Assert-True ($first.PlanItems.Count -eq 3 -and 'Gallery' -in $first.PlanItems -and '9WZDNCRFHVFW' -in $first.PlanItems) 'undo planned IDs plus batch token'
+    Invoke-WindowsSetup -Mode Apply -Groups Default -Items OneDrive *> $null
+    $writes = $fake.Writes
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan $first.PlanItems } 'WhatIf'
+    Assert-True ($fake.Writes -eq $writes -and $drive.State -eq 'Absent') 'new journals abort stale Undo before writing'
+    $next = Get-TestPreview $undoRequest
+    Assert-True ('OneDrive' -in $next.PlanItems) 'OneDrive undo planned'
+    $drive.State = 'User'
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan $next.PlanItems } 'WhatIf'
+    $updated = Get-TestPreview $undoRequest
+    Assert-True ('OneDrive' -notin $updated.PlanItems) 'manual reinstall only archives journal'
+    $store.NoInstall = $true
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan $updated.PlanItems -NonInteractive } 'Undo'
+    $store.NoInstall = $false
+    Assert-True (($store.LastArguments -join ' ') -ceq 'install --exact --id 9WZDNCRFHVFW --source msstore --scope user --no-upgrade --disable-interactivity') 'GUI refuses interactive Store terms'
+    $retry = Get-TestPreview $undoRequest
+    Assert-True ($retry.PlanItems.Count -eq 2 -and '9WZDNCRFHVFW' -in $retry.PlanItems) 'unsuccessful reinstall retains journal'
+    Invoke-WindowsSetup -Mode Undo -ExpectedPlan $retry.PlanItems *> $null
+    Assert-True ('--disable-interactivity' -notin $store.LastArguments) 'CLI still permits agreement prompts'
+    $store.Admin = $true
+    Invoke-WindowsSetup -Mode Apply -Groups Device -Items WidgetBoard *> $null
+    $deviceUndo = Get-TestPreview @{Mode = 'Undo'; Groups = 'Device'; WhatIf = $true}
+    Assert-True ($fake.Registry.Count -eq 1 -and 'WidgetBoard' -in $deviceUndo.PlanItems) 'device single preference'
+    Assert-True ((Get-TestPreview $undoRequest).PlanItems.Count -eq 0) 'device journal isolated'
+    Invoke-WindowsSetup -Mode Undo -Groups Device -ExpectedPlan $deviceUndo.PlanItems *> $null
+    $store.Admin = $false
+    $choice = @{Mode = 'Apply'; Groups = 'Explorer'; Items = 'Gallery'}
+    Invoke-WindowsSetup @choice *> $null
+    $old = Get-TestPreview $undoRequest
+    Invoke-TestSetup Undo
+    Invoke-WindowsSetup @choice *> $null
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -ExpectedPlan $old.PlanItems } 'WhatIf'
+    Assert-True ($fake.Registry.Count -eq 1) 'new journal with identical preference IDs invalidates confirmation'
+    Invoke-TestSetup Undo
+    Assert-True ((Get-TestPreview $undoRequest).PlanItems.Count -eq 0) 'no pending batches'
+    # Bind approval to the actual before values and package versions. Selection
+    # order, language, and skipped items must not affect what the GUI submits.
+    $drive.State = 'User'
+    $fake.Registry.ThisPC = 2
+    $store.Data = 'Microsoft.BingWeather'
+    $approved = Get-TestPreview @{Groups='Default'; Items='OneDrive,9WZDNCRFJ3Q2,ThisPC,9WZDNCRFHVFW,Section'; Language='en'}
+    $request = @{
+        Mode='Apply'; Groups='OneDrive,News,Explorer,Start'; Items=$approved.PlanItems
+        ExpectedState=$approved.PlanState; Language='en'
+    }
+    $permuted = Get-TestPreview @{Groups='News,Start,OneDrive,Explorer'; Items='Section,ThisPC,9WZDNCRFHVFW,OneDrive'; Language='ru'}
+    Assert-True ($approved.PlanState -ceq $permuted.PlanState) 'state from effective actions independent of language and order'
+    $writes = $fake.Writes
+    $removed = $store.Removed.Count
+    $driveRemoves = $drive.Removes
+    $fake.Registry.ThisPC = 3
+    Assert-Failure { Invoke-WindowsSetup @request } 'Preview'
+    $fake.Registry.ThisPC = 1
+    Assert-Failure { Invoke-WindowsSetup @request } 'Preview'
+    $fake.Registry.ThisPC = 2
+    $store.Version = '2.0.0.0'
+    Assert-Failure { Invoke-WindowsSetup @request } 'Preview'
+    $store.Version = '1.0.0.0'
+    $drive.Usage = 'Files'
+    Assert-Failure { Invoke-WindowsSetup @request } 'Preview'
+    $drive.Usage = 'Unused'
+    $contextForTest.Owner = 'other profile'
+    Assert-Failure { Invoke-WindowsSetup @request } 'Preview'
+    $contextForTest.Owner = 'mock-device/mock-user'
+    Assert-True ($fake.Writes -eq $writes -and $store.Removed.Count -eq $removed -and $drive.Removes -eq $driveRemoves) 'stale approval blocks the entire batch'
+    Assert-True ((Get-TestPreview $undoRequest).PlanItems.Count -eq 0) 'rejected approval leaves no journals'
+    $store.Data = ''
+    Invoke-WindowsSetup @request *> $null
+    Assert-True ($fake.Registry.ThisPC -eq 1 -and $store.Removed.Count -eq ($removed + 1) -and $drive.State -eq 'Absent') 'approved changes applied without a previously skipped app'
+    Invoke-WindowsSetup -Mode Apply -Groups Recall -Items NoSnapshots -AllowRecallSnapshotDeletion *> $null
+    $store.FailScan = $true
+    Assert-Failure { Invoke-WindowsSetup -Mode Undo -WhatIf -PassThru } 'Mock AppX'
+    $drive.Busy = $true
+    $settings = @{Mode = 'Undo'; SettingsOnly = $true; WhatIf = $true}
+    $settingsPlan = Get-TestPreview $settings
+    Assert-True ($settingsPlan.PlanItems.Count -eq 4 -and 'NoSnapshots' -in $settingsPlan.PlanItems -and 'ThisPC' -in $settingsPlan.PlanItems) 'profile settings incl. Recall remain recoverable without AppX or OneDrive'
+    $storePath = [IO.Path]::Combine($sandbox,'store-9WZDNCRFHVFW.json')
+    $drivePath = Get-OneDriveRecord $contextForTest
+    $savedStore = [IO.File]::ReadAllText($storePath)
+    $savedDrive = [IO.File]::ReadAllText($drivePath)
+    [IO.File]::WriteAllText($storePath, '{')
+    [IO.File]::WriteAllText($drivePath, '{')
+    Invoke-WindowsSetup -Mode Undo -SettingsOnly -ExpectedPlan $settingsPlan.PlanItems *> $null
+    Assert-True ($fake.Registry.Count -eq 1 -and $fake.Registry.ThisPC -eq 2) 'settings-only restores all profile preferences'
+    Assert-True ((Get-TestPreview $settings).PlanItems.Count -eq 0) 'settings-only ignores software journals in plan and token'
+    Assert-True ([IO.File]::ReadAllText($storePath) -eq '{' -and [IO.File]::ReadAllText($drivePath) -eq '{') 'software journals neither read for validation nor archived'
+    [IO.File]::WriteAllText($storePath, $savedStore)
+    [IO.File]::WriteAllText($drivePath, $savedDrive)
+    $store.FailScan = $false
+    $drive.Busy = $false
+    $software = Get-TestPreview $undoRequest
+    Assert-True ($software.PlanItems.Count -eq 3 -and 'OneDrive' -in $software.PlanItems -and '9WZDNCRFHVFW' -in $software.PlanItems) 'normal recovery still available after settings-only undo'
+    Invoke-WindowsSetup -Mode Undo -ExpectedPlan $software.PlanItems *> $null
+    Assert-True ($drive.State -eq 'User' -and $store.Installed.Count -eq ($keep.Count + $apps.Count)) 'restore remaining clients'
     Write-Output "PASS $script:passed checks in PowerShell $($PSVersionTable.PSVersion). Simulated registry, Store and OneDrive only."
 } finally {
     # Remove only files in this unique, flat scratch directory. Never recurse.

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 338" width="1200" height="338" role="img" aria-labelledby="title">
+  <title id="title">NoThanks365. The cat has already finished setting up its PC.</title>
+  <defs>
+    <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1.5" fill="#ecaf60" />
+    </pattern>
+    <g id="spark" fill="#ffa320" stroke-width="3">
+      <path d="M0-17 5-5 17 0 5 5 0 17-5 5-17 0-5-5Z"/>
+    </g>
+    <g id="dialog">
+      <rect x="-68" y="-49" width="136" height="98" rx="11" fill="#23304c"/>
+      <rect x="-73" y="-55" width="136" height="98" rx="11" fill="#fffdf3"/>
+      <path fill="#4477ff" d="M-73-29V-44Q-73-55-62-55H52Q63-55 63-44V-29Z"/>
+      <path stroke="white" stroke-width="4" d="M41-47 51-37M51-47 41-37M-60-42H-58M-49-42H-47M-38-42H-36"/>
+    </g>
+    <g id="spooked">
+      <use xlink:href="#dialog"/>
+      <ellipse cx="-29" cy="-1" rx="8" ry="12" fill="#20304d"/>
+      <ellipse cx="9" cy="-1" rx="8" ry="12" fill="#20304d"/>
+      <path d="M-18 25Q-12 5 2 24Z" fill="#ff7763"/>
+      <path d="M-70 2Q-97-9-95-33M63 3Q84 7 97-9M-29 48Q-31 70-12 69M27 48 41 61 39 74" fill="none"/>
+      <path fill="white" d="M-100-31Q-117-41-108-45L-101-43Q-110-62-99-55L-93-45Q-83-56-83-46Q-85-27-100-31ZM93-13Q95-35 103-24L104-19Q116-31 118-23L112-15Q126-15 119-7Q97 5 93-13Z"/>
+    </g>
+    <g id="squint">
+      <use xlink:href="#dialog"/>
+      <path d="M-46-10-24 0-46 6M28-10 7 0 28 6M-32 26Q-11 9 9 26" stroke-width="7" fill="none"/>
+      <path d="M-71 2-92 3-88 20M63 1Q79-8 83-23M-34 47-42 63H-31M21 47 28 64 42 61" fill="none"/>
+    </g>
+  </defs>
+  <rect width="1200" height="338" rx="27" fill="#fff3db"/>
+  <path d="M60 276Q89 110 248 68T514 136Q630 230 697 257L685 286Z" fill="url(#dots)" opacity=".7"/>
+  <path d="M632 256Q878 29 1169 104Q994 93 832 254Z" fill="#ffdf92"/>
+  <path d="M640 254Q944 56 1194 220Q957 129 815 273Z" fill="#fff9ee"/>
+  <g stroke="#192841" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- The desktop -->
+    <path d="M51 285H1140M26 285H32M1160 285H1176" fill="none"/>
+    <ellipse cx="374" cy="295" rx="305" ry="12" fill="#ecc488" stroke="none"/>
+    <!-- Tail and striped tabby -->
+    <path fill="#ff9f3c" d="M190 284C72 283 47 217 79 175C95 156 125 162 122 187C121 210 91 227 177 229Z"/>
+    <path stroke="#d96523" stroke-width="11" d="M75 199 105 205M83 234 104 222M117 256 128 237"/>
+    <path fill="#ffac46" d="M132 284C123 202 156 129 232 130C311 111 381 167 433 263L433 284Z"/>
+    <path fill="#fff0cc" stroke="none" d="M265 282Q230 200 327 164Q375 213 408 282Z"/>
+    <path d="M146 229 166 232M139 249 162 250" stroke="#da6a21" stroke-width="10"/>
+    <path fill="#ffac46" d="M151 115Q139 62 151 25Q159 16 214 63Q257 46 306 61Q346 21 361 22Q371 46 359 107Q394 156 344 191Q317 214 249 209Q173 215 145 174Q126 151 151 115Z"/>
+    <path fill="#ff8275" stroke="none" d="M164 95 160 45 196 74ZM322 71 351 43 346 91Z"/>
+    <path d="M229 63 237 80M254 60 256 89M282 61 279 78M156 124 169 126M149 144 168 144M357 123 344 126M361 142 347 142" stroke-width="10" stroke="#d96523"/>
+    <path fill="#fff1d2" stroke="none" d="M216 181C207 154 244 140 270 148C289 137 329 156 320 177C312 201 231 204 216 181Z"/>
+    <path d="M203 119Q205 147 227 143Q245 138 245 124ZM291 124Q296 151 318 139Q327 135 328 118Z" fill="#fffefa" stroke-width="4"/>
+    <path d="M228 125V134M313 123V132" stroke-width="11"/>
+    <path d="M196 117 249 124M286 124 333 116" stroke-width="7"/>
+    <path d="M258 149Q269 144 279 149L269 157Z" fill="#192841"/>
+    <path d="M269 157V164M250 166Q260 172 269 164Q280 172 290 165M186 159 126 152M185 170 131 182M345 156 393 146M349 167 385 175" fill="none" stroke-width="3.8"/>
+    <!-- Laptop, showing the back of the lid -->
+    <path d="M144 267H437V276Q437 285 428 285H154Q144 285 144 274Z" fill="#b9d1ff"/>
+    <path fill="#527cf1" d="M109 162H274Q285 162 288 172L322 270H130L99 176Q95 162 109 162Z"/>
+    <path d="M108 172 138 260H307" fill="none" stroke="#95b5ff" stroke-width="5"/>
+    <path fill="#fffaf0" stroke-width="3" d="M172 215 181 195 195 203 207 195 221 210 218 231 187 232Z"/>
+    <path d="M188 216H193M206 216H211" stroke-width="3"/>
+    <path d="M349 234Q373 232 383 246Q397 271 369 271H332C298 267 308 233 349 234Z" fill="#ffad46"/>
+    <path d="M332 256 330 269M351 257 350 269" stroke-width="3"/>
+    <!-- Giant close button -->
+    <path fill="#c83741" d="M452 247 475 212H620L652 247V275Q652 285 639 285H466Q452 285 452 274Z"/>
+    <path d="M453 251H651" fill="none"/>
+    <path d="M476 199H618Q633 199 637 213L650 243Q654 254 643 254H462Q450 254 455 242L466 210Q470 199 476 199Z" fill="#ff574e"/>
+    <path d="M517 210 542 210 556 219 573 209H596L569 226 602 245H575L555 234 537 245H510L542 226Z" fill="#fffdf4" stroke-width="2.6"/>
+    <path d="M370 207Q408 214 438 185Q469 149 507 168Q531 174 527 195Q519 214 501 210Q484 221 471 214Q438 254 388 255" fill="#ffac46"/>
+    <path d="M482 194Q474 203 478 213M502 192Q494 203 500 210" fill="none" stroke-width="3.7"/>
+    <path d="M406 210 421 226M425 201 442 217" stroke="#da6a21" stroke-width="9"/>
+    <path d="M551 182 574 141 578 166 634 134 612 178 645 176 629 191" fill="#ffc346" stroke-width="4"/>
+    <!-- Evicted pop-ups -->
+    <path d="M657 209Q729 88 918 49M662 219Q779 132 892 121M672 241Q774 200 935 231M667 252 743 244M688 279 722 273" fill="none" stroke-width="4"/>
+    <g transform="translate(740 122) rotate(-23) scale(.8)"><use xlink:href="#squint"/></g>
+    <g transform="translate(931 111) rotate(13) scale(1.05)"><use xlink:href="#spooked"/></g>
+    <g transform="translate(1096 171) rotate(36) scale(.72)"><use xlink:href="#squint"/></g>
+    <g transform="translate(838 253) rotate(15) scale(.72)"><use xlink:href="#spooked"/></g>
+    <path d="M1064 47 1083 28M1074 62 1111 43M968 234 1040 251M992 264 1043 267" fill="none" stroke-width="4"/>
+    <use xlink:href="#spark" transform="translate(623 66)"/>
+    <use xlink:href="#spark" transform="translate(1158 99) scale(.8)"/>
+    <use xlink:href="#spark" transform="translate(955 271) scale(1.1)"/>
+    <use xlink:href="#spark" transform="translate(72 101) scale(.75)"/>
+    <path fill="none" stroke="#2055d6" stroke-width="5" d="M424 102h16l-16 17h17M458 62h23l-22 25h23M508 28h33l-30 32h32"/>
+  </g>
+</svg>
