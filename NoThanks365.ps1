@@ -294,6 +294,8 @@ function Set-ViewLanguage($code) {
         Recovery = Get-Text 'Прерванные операции' 'Interrupted operations'
     }
     $ui.Subtitle.Text = Get-Text 'Настройка Windows 11' 'Windows 11 preferences'
+    $ui.Trilta.ToolTip = Get-Text 'Открыть trilta.com в браузере' 'Open trilta.com in your browser'
+    [Windows.Automation.AutomationProperties]::SetName($ui.Trilta, "by Trilta — $($ui.Trilta.ToolTip)")
     $ui.Help.Content = Get-Text 'Как пользоваться' 'How it works'
     $ui.Safe.Content = Get-Text 'Только настройки' 'Settings only'
     $ui.Default.Content = Get-Text 'Стандартный' 'Default'
@@ -860,6 +862,14 @@ function Initialize-View {
     $ui.Submit.Add_Click({ Start-ViewAction -Execute })
     $ui.Details.Add_Click({ Show-PlanLog (-not $ui.ShowDetails) })
     $ui.Admin.Add_Click({ Open-DeviceWindow })
+    $ui.Trilta.Add_Click({
+        try {
+            Start-Process -FilePath 'https://trilta.com/' -ErrorAction Stop
+        } catch {
+            $message = Get-Text 'Не удалось открыть браузер. Адрес сайта — https://trilta.com/' 'Could not open your browser. Visit https://trilta.com/'
+            [void][Windows.MessageBox]::Show($ui.Window, $message, 'NoThanks365', 'OK', 'Warning')
+        }
+    })
     $ui.Consent.Add_Click({ $ui.Submit.IsEnabled = [bool]$ui.Consent.IsChecked })
     $ui.Back.Add_Click({
         if ($ui.Reverting -and -not $ui.Executing -and -not $ui.LoadingHistory) {

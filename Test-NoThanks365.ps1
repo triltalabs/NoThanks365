@@ -54,6 +54,13 @@ $testBackend = $PSCommandPath
 . (Join-Path $PSScriptRoot 'NoThanks365.ps1') -Language ru
 $enginePath = $testBackend
 $script:passed = 0
+# Shadow the shell command for the entire view test, including initialization.
+$script:launches = @()
+function Start-Process {
+    [CmdletBinding()]
+    param([string]$FilePath)
+    $script:launches += $FilePath
+}
 function Assert-View([bool]$ok, [string]$message) {
     if (-not $ok) { throw "FAILED $message. $($ui.ResultTitle.Text) $($ui.Log.Text)" }
     $script:passed++
@@ -82,6 +89,11 @@ Initialize-View
 try {
     Assert-View ($ui.Page -eq 'Settings' -and $ui.Title.Text -eq 'Настройки') 'initial language and page'
     Assert-View (-not $ui.Working -and -not $ui.Worker) 'no startup scan'
+    Assert-View (-not $script:launches.Count) 'no website opened at startup'
+    Assert-View (($ui.TriltaLabel.Inlines.Text -join '') -ceq 'by Trilta') 'publisher credit has a visible word separator'
+    Assert-View ($ui.Trilta.Focusable -and $ui.Trilta.IsTabStop -and [Windows.Automation.AutomationProperties]::GetName($ui.Trilta) -match 'by Trilta.*Открыть trilta.com') 'publisher link has keyboard access and a Russian screen reader label'
+    Invoke-Click $ui.Trilta
+    Assert-View ($script:launches.Count -eq 1 -and $script:launches[0] -ceq 'https://trilta.com/' -and -not $ui.Worker) 'open the studio website only on demand'
     $choiceIds = @($ui.Rows | ForEach-Object { $_.Ids })
     $knownIds = @((Get-SetupCatalog).Id) + @((Get-SetupApps).Product) + 'OneDrive'
     Assert-View (-not (Compare-Object $knownIds $choiceIds)) 'all engine actions exactly once'
@@ -97,6 +109,7 @@ try {
     Invoke-Click $ui.Nav.Settings
     Invoke-Click $ui.EN
     Assert-View ($ui.Title.Text -eq 'Settings' -and $ui.Counts.Extras.Text -eq '1') 'language switch preserves extras'
+    Assert-View ([Windows.Automation.AutomationProperties]::GetName($ui.Trilta) -match 'by Trilta.*Open trilta.com') 'English publisher link'
     $ui.Search.Text = 'gallery'
     Assert-View ($ui.Boxes.Count -eq 1 -and $ui.Boxes.Gallery) 'search'
     Invoke-Click $ui.Boxes.Gallery
@@ -237,6 +250,7 @@ try {
     Assert-View ($ui.Counts.Device.Text -eq '2' -and $ui.Profiles.Visibility -eq 'Collapsed' -and -not $ui.Worker) 'admin view waits for review'
     $ui.ActiveIds = @($ui.Rows | Where-Object Page -eq Device | ForEach-Object { $_.Ids })
     Assert-View (@(Get-UndoRows).Count -eq 5) 'device policy restore labels'
+    Assert-View ($script:launches.Count -eq 1) 'language, undo and device views never launch the browser'
     Write-Output "PASS $script:passed GUI checks in PowerShell $($PSVersionTable.PSVersion). Simulated Windows actions only."
 } finally {
     $ui.Timer.Stop()

@@ -1,18 +1,18 @@
 English | [Русский](README.ru.md)
 
-# NoThanks365
+# NoThanks365 · [by Trilta](https://trilta.com/)
 
 ![An orange cat swats away a flock of pop-ups with one paw](assets/no-thanks.svg)
 
-[Download ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) · [Choose changes](#choose-changes) · [Checklists](#checklists) · [Undo](#undo) · [PowerShell](#powershell) · [MIT license](LICENSE)
+[Download ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) · [Choose changes](#choose-changes) · [Checklists](#checklists) · [Undo](#undo) · [PowerShell](#powershell) · [MIT license](LICENSE)
 
 Pick what to hide, turn off or remove from Windows 11. You get to review the plan before anything changes.
 
-1. [Download the ZIP](https://github.com/dimonbaly/NoThanks365/archive/refs/heads/main.zip) and **extract all files**.
+1. [Download the ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) and **extract all files**.
 2. Double-click **`Start.cmd`** in the extracted folder. Choose **EN** or **RU**.
 3. Check the actions you want and click **Review**. Windows stays unchanged until you click **Apply**.
 
-Use your usual Windows account. Personal settings require no administrator rights or commands. The app uses Windows PowerShell 5.1, included with Windows 11.
+The **by Trilta** link in the title bar opens [trilta.com](https://trilta.com/) in your browser when you click it. Use your usual Windows account. Personal settings require no administrator rights or commands. The app uses Windows PowerShell 5.1, included with Windows 11.
 
 > [!TIP]
 > **“The file is not digitally signed”?** Windows may mark files extracted from a browser download as coming from the internet. Check the source and code, then expand the steps below. You can use the copy you already downloaded.
@@ -20,7 +20,7 @@ Use your usual Windows account. Personal settings require no administrator right
 <details>
 <summary>How to start the app if RemoteSigned blocks it</summary>
 
-The scripts in this version are unsigned. If you downloaded the ZIP from the [official repository](https://github.com/dimonbaly/NoThanks365), reviewed the code and trust it, you can unblock just the files needed to start the app.
+The scripts in this version are unsigned. If you downloaded the ZIP from the [official repository](https://github.com/triltalabs/NoThanks365), reviewed the code and trust it, you can unblock just the files needed to start the app.
 
 1. Open the folder containing `Start.cmd`. In File Explorer, enable **View → Show → File name extensions**.
 2. Right-click **`NoThanks365.ps1`** and choose **Properties → General → Unblock → Apply → OK**.
