@@ -4,11 +4,34 @@ English | [Русский](README.ru.md)
 
 ![An orange cat swats away a flock of pop-ups with one paw](assets/no-thanks.svg)
 
-[Download ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) · [Choose changes](#choose-changes) · [Checklists](#checklists) · [Undo](#undo) · [PowerShell](#powershell) · [MIT license](LICENSE)
+[Download ZIP](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.zip) · [Choose changes](#choose-changes) · [Checklists](#checklists) · [Undo](#undo) · [PowerShell](#powershell) · [MIT license](LICENSE)
 
 Pick what to hide, turn off or remove from Windows 11. You get to review the plan before anything changes.
 
-1. [Download the ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) and **extract all files**.
+## One-command launch
+
+Open **PowerShell** as your regular user. Copy the full line using the button on the right, paste it and press Enter.
+
+```powershell
+& { $ErrorActionPreference='Stop'; $b=[Net.WebClient]::new().DownloadData('https://trilta.com/win'); if ((Get-FileHash -InputStream ([IO.MemoryStream]::new($b))).Hash -ne '7E1FFCA104D9F1C7CEAF9EFE66A401336D67517CB911A4A3A07F2C4E29862AD4') { throw 'Invalid launcher' }; & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) }
+```
+
+The command opens the selection window. Click **Review** to see your plan. Changes start only when you click **Apply**.
+
+<details>
+<summary>What does the command verify and why is it long?</summary>
+
+The command pins the SHA-256 of the [launcher](release/win.ps1) at trilta.com/win. PowerShell checks it before running any downloaded code. The launcher verifies Trilta's RSA-3072/SHA-256 signature on the [release manifest](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.txt), then checks the SHA-256 of that version's ZIP. A mismatch stops the launch. Temporary files are removed when the window closes.
+
+Trust starts with the command itself. Copy it from [Trilta](https://trilta.com/#nothanks365) or this repository. Compare both sources if verification fails. The release signature is separate from Windows Authenticode. The PowerShell files are unsigned and organizational policies still apply.
+
+</details>
+
+## Launch from ZIP
+
+Keep the archive from the [latest release](https://github.com/triltalabs/NoThanks365/releases/latest) to launch offline.
+
+1. [Download the ZIP](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.zip) and **extract all files**.
 2. Double-click **`Start.cmd`** in the extracted folder. Choose **EN** or **RU**.
 3. Check the actions you want and click **Review**. Windows stays unchanged until you click **Apply**.
 

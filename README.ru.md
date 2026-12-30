@@ -4,11 +4,34 @@
 
 ![Рыжий кот одной лапой закрывает стаю всплывающих окон](assets/no-thanks.svg)
 
-[Скачать ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) · [Выбор настроек](#выбор-настроек) · [Таблицы](#таблицы) · [Откат](#откат) · [PowerShell](#powershell) · [Лицензия MIT](LICENSE)
+[Скачать ZIP](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.zip) · [Выбор настроек](#выбор-настроек) · [Таблицы](#таблицы) · [Откат](#откат) · [PowerShell](#powershell) · [Лицензия MIT](LICENSE)
 
 Выбери, что скрыть, отключить или удалить в Windows 11. Перед изменениями программа покажет план.
 
-1. [Скачай ZIP](https://github.com/triltalabs/NoThanks365/archive/refs/heads/main.zip) и **распакуй архив целиком**.
+## Запуск одной командой
+
+Открой обычный **PowerShell** без прав администратора. Скопируй всю строку кнопкой справа, вставь и нажми Enter.
+
+```powershell
+& { $ErrorActionPreference='Stop'; $b=[Net.WebClient]::new().DownloadData('https://trilta.com/win'); if ((Get-FileHash -InputStream ([IO.MemoryStream]::new($b))).Hash -ne '7E1FFCA104D9F1C7CEAF9EFE66A401336D67517CB911A4A3A07F2C4E29862AD4') { throw 'Invalid launcher' }; & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) }
+```
+
+Команда открывает окно выбора. Нажми **"Проверить"**, чтобы посмотреть план. Изменения начнутся только после **"Применить"**.
+
+<details>
+<summary>Что проверяет команда и почему она длинная?</summary>
+
+В строку встроен SHA-256 [загрузчика](release/win.ps1) с trilta.com/win. PowerShell сверяет его до запуска. Загрузчик проверяет подпись Trilta (RSA-3072 с SHA-256) у [описания выпуска](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.txt), затем SHA-256 архива этой версии. При несовпадении запуск прерывается. После закрытия окна временные файлы удаляются.
+
+Доверие начинается с самой команды. Бери её на [сайте Trilta](https://trilta.com/#nothanks365) или в этом репозитории. При ошибке сверяй оба источника. Подпись выпуска не заменяет подпись Authenticode у файлов PowerShell. Ограничения организации продолжают действовать.
+
+</details>
+
+## Запуск из ZIP
+
+Для повторного запуска без интернета сохрани архив [последнего выпуска](https://github.com/triltalabs/NoThanks365/releases/latest).
+
+1. [Скачай ZIP](https://github.com/triltalabs/NoThanks365/releases/latest/download/NoThanks365.zip) и **распакуй архив целиком**.
 2. Дважды щёлкни **`Start.cmd`** в распакованной папке. Выбери **RU** или **EN**.
 3. Расставь галочки и нажми **«Проверить»**. До нажатия **«Применить»** Windows останется без изменений.
 
