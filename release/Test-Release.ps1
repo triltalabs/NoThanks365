@@ -20,9 +20,13 @@ function Assert-Rejection([scriptblock] $Action,[string] $Expected) {
     }
     throw "Failed to reject invalid content ($Expected)"
 }
-$manifest[14] = if ($manifest[14] -eq 48) { 49 } else { 48 }
+$manifest[13] = if ($manifest[13] -eq 48) { 49 } else { 48 }
 Assert-Rejection { Get-ReleaseInfo $manifest } 'Invalid Trilta release signature*'
 Assert-Rejection { Get-ReleaseInfo ([byte[]]@(1,2,3)) } 'Invalid release manifest*'
 $package[0] = $package[0] -bxor 1
 Assert-Rejection { Start-VerifiedPackage $package $info.Hash } 'ZIP SHA-256 mismatch*'
+$localCommand = $command.Replace("[Net.WebClient]::new().DownloadData('https://trilta.com/win')",'$bytes')
+if ($localCommand -ceq $command) { throw 'Unexpected command format.' }
+$bytes[0] = $bytes[0] -bxor 1
+Assert-Rejection { & ([scriptblock]::Create($localCommand)) } 'Invalid launcher'
 Write-Output "PASS $($info.Version) command pins, signature, ZIP, launcher check and negative cases."
